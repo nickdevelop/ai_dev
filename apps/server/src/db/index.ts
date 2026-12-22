@@ -1,8 +1,10 @@
-import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { isBun } from "../infra/runtime.ts";
+import { extractTablesRelationalConfig, createTableRelationsHelpers } from "drizzle-orm/relations";
+import { BaseSQLiteDatabase, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { SQLiteBunSession } from "drizzle-orm/bun-sqlite/session";
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { BlobStore } from "./blobs.ts";
 import * as schema from "./schema.ts";
 
@@ -244,106 +246,79 @@ export function createAppDb(dataDir: string): AppDb {
   const dbPath = join(dataDir, "platform.db");
   mkdirSync(dirname(dbPath), { recursive: true });
 
-  let sqlite: SqliteLike;
-  let db: BunSQLiteDatabase<typeof schema>;
+  // Unified SQLite driver for both Bun (1.5+) and Electron (37+ / Node 22.16+):
+  // zero native addons, zero bun:sqlite imports.
+  const raw = new DatabaseSync(dbPath);
+  raw.exec("PRAGMA journal_mode = WAL;");
+  raw.exec("PRAGMA synchronous = NORMAL;");
+  raw.exec("PRAGMA foreign_keys = ON;");
+  raw.exec("PRAGMA busy_timeout = 5000;");
+  raw.exec(INIT_SQL);
 
-  if (isBun) {
-    const req = createRequire(import.meta.url);
-    const { Database } = req("bun:sqlite") as {
-      Database: new (path: string, opts?: { create?: boolean }) => SqliteLike;
-    };
-    const { drizzle } = req("drizzle-orm/bun-sqlite") as {
-      drizzle: (client: unknown, opts?: { schema: typeof schema }) => BunSQLiteDatabase<typeof schema>;
-    };
-    sqlite = new Database(dbPath, { create: true });
-    sqlite.exec("PRAGMA journal_mode = WAL;");
-    sqlite.exec("PRAGMA synchronous = NORMAL;");
-    sqlite.exec("PRAGMA foreign_keys = ON;");
-    sqlite.exec("PRAGMA busy_timeout = 5000;");
-    sqlite.exec(INIT_SQL);
-    db = drizzle(sqlite, { schema });
-  } else {
-    // Electron 37+ (Node 22.16+) ships built-in node:sqlite — zero native addons.
-    const req = createRequire(import.meta.url);
-    const { DatabaseSync } = req("node:sqlite") as {
-      DatabaseSync: new (path: string) => {
-        exec: (sql: string) => void;
-        prepare: (sql: string) => {
-          get: (...params: unknown[]) => unknown;
-          all: (...params: unknown[]) => unknown[];
-          run: (...params: unknown[]) => unknown;
-          setReturnArrays: (enabled: boolean) => void;
-        };
-        close: () => void;
-      };
-    };
-    const { drizzle } = req("drizzle-orm/bun-sqlite") as {
-      drizzle: (client: unknown, opts?: { schema: typeof schema }) => BunSQLiteDatabase<typeof schema>;
-    };
-    const raw = new DatabaseSync(dbPath);
-    raw.exec("PRAGMA journal_mode = WAL;");
-    raw.exec("PRAGMA synchronous = NORMAL;");
-    raw.exec("PRAGMA foreign_keys = ON;");
-    raw.exec("PRAGMA busy_timeout = 5000;");
-    raw.exec(INIT_SQL);
-
-    const wrapStmt = (sql: string) => {
-      const stmt = raw.prepare(sql);
-      return {
-        get: (...params: unknown[]) => (stmt.get(...params) as never) ?? null,
-        all: (...params: unknown[]) => stmt.all(...params) as never[],
-        run: (...params: unknown[]) => stmt.run(...params),
-        values: (...params: unknown[]) => {
-          stmt.setReturnArrays(true);
-          try {
-            return stmt.all(...params) as unknown[][];
-          } finally {
-            stmt.setReturnArrays(false);
-          }
-        },
-      };
-    };
-
-    const runTx = (mode: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE", fn: () => unknown) => {
-      raw.exec(`BEGIN ${mode};`);
-      try {
-        const result = fn();
-        raw.exec("COMMIT;");
-        return result;
-      } catch (err) {
+  const wrapStmt = (sql: string) => {
+    const stmt = raw.prepare(sql);
+    return {
+      get: (...params: unknown[]) => (stmt.get(...(params as [])) as never) ?? null,
+      all: (...params: unknown[]) => stmt.all(...(params as [])) as never[],
+      run: (...params: unknown[]) => stmt.run(...(params as [])),
+      values: (...params: unknown[]) => {
+        stmt.setReturnArrays(true);
         try {
-          raw.exec("ROLLBACK;");
-        } catch {
-          // ignore rollback errors
+          return stmt.all(...(params as [])) as unknown[][];
+        } finally {
+          stmt.setReturnArrays(false);
         }
-        throw err;
+      },
+    };
+  };
+
+  const runTx = (mode: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE", fn: () => unknown) => {
+    raw.exec(`BEGIN ${mode};`);
+    try {
+      const result = fn();
+      raw.exec("COMMIT;");
+      return result;
+    } catch (err) {
+      try {
+        raw.exec("ROLLBACK;");
+      } catch {
+        // ignore rollback errors
       }
-    };
+      throw err;
+    }
+  };
 
-    const adapter = {
-      exec: (sql: string) => raw.exec(sql),
-      prepare: (sql: string) => wrapStmt(sql),
-      query: (sql: string) => wrapStmt(sql),
-      transaction: (fn: () => unknown) => ({
-        deferred: () => runTx("DEFERRED", fn),
-        immediate: () => runTx("IMMEDIATE", fn),
-        exclusive: () => runTx("EXCLUSIVE", fn),
-      }),
-      close: () => raw.close(),
-    };
+  const adapter = {
+    exec: (sql: string) => raw.exec(sql),
+    prepare: (sql: string) => wrapStmt(sql),
+    query: (sql: string) => wrapStmt(sql),
+    transaction: (fn: () => unknown) => ({
+      deferred: () => runTx("DEFERRED", fn),
+      immediate: () => runTx("IMMEDIATE", fn),
+      exclusive: () => runTx("EXCLUSIVE", fn),
+    }),
+    close: () => raw.close(),
+  };
 
-    sqlite = adapter;
-    db = drizzle(adapter, { schema });
-  }
+  const dialect = new SQLiteSyncDialect();
+  const tablesConfig = extractTablesRelationalConfig(schema, createTableRelationsHelpers);
+  const relationalSchema = {
+    fullSchema: schema,
+    schema: tablesConfig.tables,
+    tableNamesMap: tablesConfig.tableNamesMap,
+  };
+  const session = new SQLiteBunSession(adapter as never, dialect, relationalSchema);
+  const db = new BaseSQLiteDatabase("sync", dialect, session, relationalSchema) as unknown as BunSQLiteDatabase<typeof schema>;
+
   const blobs = new BlobStore(join(dataDir, "blobs"));
 
   return {
-    sqlite,
+    sqlite: adapter as SqliteLike,
     db,
     blobs,
     dataDir,
     close: () => {
-      sqlite.close();
+      raw.close();
     },
   };
 }
