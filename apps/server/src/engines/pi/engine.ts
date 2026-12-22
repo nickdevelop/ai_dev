@@ -1,6 +1,7 @@
 import { Agent, type AgentEvent, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, Model } from "@earendil-works/pi-ai";
 import type { BlobStore } from "../../db/blobs.ts";
+import type { McpService } from "../../modules/mcp/service.ts";
 import type { ModelConfigService } from "../../modules/models/service.ts";
 import type { InteractionCoordinator } from "../acp/elicitation.ts";
 import { discoverSkills, loadAgentsInstructions } from "./skills.ts";
@@ -44,6 +45,8 @@ export interface PiRunRequest {
   prompt: string;
   modelSelector?: number | string;
   systemPrompt?: string;
+  enableMcp?: boolean;
+  enabledMcpServers?: string[];
   history: PiHistoryMessage[];
   signal: AbortSignal;
   interactions?: InteractionCoordinator;
@@ -64,6 +67,7 @@ export interface PiRunResult {
 export interface PiEngineOptions {
   dataDir: string;
   modelConfig: ModelConfigService;
+  mcp?: McpService;
   blobs: BlobStore;
   fetcher?: typeof fetch;
   customStreamFn?: StreamFn;
@@ -166,7 +170,32 @@ export class PiEngine {
     const { model, streamFn } = this.resolveModelAndStream(req.modelSelector);
     const isCodeMode = req.mode === "pi-code";
 
-    const tools = isCodeMode && req.cwd ? createCodingTools({ projectRoot: req.cwd }) : [];
+    const baseTools = isCodeMode && req.cwd ? createCodingTools({ projectRoot: req.cwd }) : [];
+    const mcpTools: any[] = [];
+    if (this.options.mcp && (isCodeMode || req.enableMcp)) {
+      const enabled = this.options.mcp.getEnabledTools(
+        req.enabledMcpServers && req.enabledMcpServers.length > 0
+          ? { allowedServerSlugs: req.enabledMcpServers }
+          : undefined,
+      );
+      for (const t of enabled) {
+        mcpTools.push({
+          name: t.exposedName,
+          label: t.exposedName,
+          description: t.description || `MCP tool (${t.serverSlug})`,
+          parameters: t.inputSchema ?? { type: "object", properties: {} },
+          execute: async (_toolCallId: string, params: Record<string, unknown>) => {
+            const res = await this.options.mcp!.callTool(t.exposedName, params ?? {});
+            const text = typeof res === "string" ? res : JSON.stringify(res, null, 2);
+            return {
+              content: [{ type: "text", text }],
+              details: res,
+            };
+          },
+        });
+      }
+    }
+    const tools = [...baseTools, ...mcpTools];
 
     let systemPrompt: string;
     if (isCodeMode) {

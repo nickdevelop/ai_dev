@@ -2,6 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { chatGroups, chatMessages, chats, getAppConfig, prompts, type AppDb } from "../../db/index.ts";
 import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
 import type { UnifiedEventBus } from "../events/bus.ts";
+import type { MemoryService } from "../memory/service.ts";
 import type { ModelConfigService } from "../models/service.ts";
 
 export const SYSTEM_KEY_PROMPT_POLISH = "prompt-polish";
@@ -86,6 +87,7 @@ export class PureChatService {
     private modelConfig: ModelConfigService,
     private piEngine: PiEngine,
     private bus: UnifiedEventBus,
+    private memory?: MemoryService,
   ) {
     this.bus.registerSnapshotProvider("chat", (targetId) => {
       const chatId = Number(targetId);
@@ -648,12 +650,30 @@ export class PureChatService {
   ): Promise<void> {
     let outcome: "completed" | "cancelled" | "failed" = "completed";
     try {
+      const groupRow = chat.groupId
+        ? this.appDb.db.select().from(chatGroups).where(eq(chatGroups.id, chat.groupId)).get()
+        : undefined;
+      const enableMcp = Boolean(groupRow?.enableMcp || groupRow?.enablePlatformTools);
+      let enabledMcpServers: string[] = [];
+      if (groupRow?.enabledMcpServersJson) {
+        try {
+          const parsed = JSON.parse(groupRow.enabledMcpServersJson);
+          if (Array.isArray(parsed)) enabledMcpServers = parsed.map(String);
+        } catch {
+          // ignore
+        }
+      }
+      const recalled = this.memory ? await this.memory.buildRecallPrompt(prompt).catch(() => "") : "";
+      const effectiveSystemPrompt = [systemPrompt, recalled].filter(Boolean).join("\n\n");
+
       const res = await this.piEngine.runTurn({
         mode: "pi-chat",
         sessionId: `chat_${chatId}`,
         prompt,
         modelSelector: modelId || undefined,
-        systemPrompt: systemPrompt || undefined,
+        systemPrompt: effectiveSystemPrompt || undefined,
+        enableMcp,
+        enabledMcpServers,
         history,
         signal,
         onEvent: (ev) => {

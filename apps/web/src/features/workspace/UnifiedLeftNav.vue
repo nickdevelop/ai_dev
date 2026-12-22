@@ -19,6 +19,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useSessionsStore } from '../../stores/sessions'
 import { useInteractionsStore } from '../../stores/interactions'
+import { useTasksStore } from '../../stores/tasks'
 import { useMcpStore } from '../../stores/mcp'
 import { useDesktopConnection } from '../../shared/desktop'
 import ProjectSessionItem from '../projects/ProjectSessionItem.vue'
@@ -48,6 +49,7 @@ const route = useRoute()
 const router = useRouter()
 const sessionsStore = useSessionsStore()
 const interactionsStore = useInteractionsStore()
+const tasksStore = useTasksStore()
 const mcpStore = useMcpStore()
 
 const {
@@ -102,6 +104,9 @@ function onShowTaskSessionsChange(val: boolean | string | number) {
 
 onMounted(() => {
   void sessionsStore.loadRecentSessions({ limit: 20, includeRunning: true })
+  if (tasksStore.tasks.length === 0) {
+    void tasksStore.loadTasks()
+  }
   if (mcpStore.overview === null && !mcpStore.loading) {
     void mcpStore.loadOverview()
   }
@@ -301,9 +306,27 @@ async function handleLogoutClick() {
         <span class="nav-label">对话</span>
       </button>
 
-      
+      <button
+        type="button"
+        class="nav-item"
+        :class="{ active: isTasksActive }"
+        data-test="nav-tasks"
+        @click="navigateTo('tasks')"
+      >
+        <el-icon class="nav-icon"><Clock /></el-icon>
+        <span class="nav-label">任务</span>
+      </button>
 
-      
+      <button
+        type="button"
+        class="nav-item"
+        :class="{ active: isKnowledgeActive }"
+        data-test="nav-knowledge"
+        @click="navigateTo('knowledge')"
+      >
+        <el-icon class="nav-icon"><Notebook /></el-icon>
+        <span class="nav-label">知识库</span>
+      </button>
 
       <button
         type="button"

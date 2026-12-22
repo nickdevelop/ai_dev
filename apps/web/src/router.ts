@@ -11,7 +11,12 @@ import McpSettingsView from './features/mcp/McpSettingsView.vue'
 import McpView from './features/mcp/McpView.vue'
 import OrganizationView from './features/organization/OrganizationView.vue'
 import AssistantListView from './features/organization/assistants/AssistantListView.vue'
+import EmployeeListView from './features/organization/employees/EmployeeListView.vue'
+import ChannelListView from './features/organization/channels/ChannelListView.vue'
+import MemoryListView from './features/organization/memories/MemoryListView.vue'
 import OrgPromptsView from './features/prompts/OrgPromptsView.vue'
+import TasksView from './features/tasks/TasksView.vue'
+import KnowledgeView from './features/knowledge/KnowledgeView.vue'
 import StandaloneQuickAssistantView from './features/chat/quick/StandaloneQuickAssistantView.vue'
 
 export function createAppRouter() {
@@ -53,16 +58,102 @@ export function createAppRouter() {
                 meta: { org: true, prompts: true, fullHeight: true },
               },
               {
+                path: 'memories',
+                name: 'org-memories',
+                component: MemoryListView,
+                meta: { org: true, memories: true, fullHeight: true },
+              },
+              {
+                path: 'memories/new',
+                redirect: { name: 'org-memories', query: { action: 'new' } },
+              },
+              {
+                path: 'memories/:memoryId',
+                redirect: (route) => ({ name: 'org-memories', query: { edit: route.params.memoryId } }),
+              },
+              {
                 path: 'assistants',
                 name: 'org-assistants',
                 component: AssistantListView,
                 meta: { org: true, assistants: true, fullHeight: true },
+              },
+              {
+                path: 'assistants/new',
+                redirect: { name: 'org-assistants', query: { action: 'new' } },
+              },
+              {
+                path: 'assistants/:assistantId',
+                redirect: (route) => ({ name: 'org-assistants', query: { edit: route.params.assistantId } }),
+              },
+              {
+                path: 'employees',
+                name: 'org-employees',
+                component: EmployeeListView,
+                meta: { org: true, employees: true, fullHeight: true },
+              },
+              {
+                path: 'employees/new',
+                redirect: { name: 'org-employees', query: { action: 'new' } },
+              },
+              {
+                path: 'employees/:employeeId',
+                redirect: (route) => ({ name: 'org-employees', query: { edit: route.params.employeeId } }),
+              },
+              {
+                path: 'channels',
+                name: 'org-channels',
+                component: ChannelListView,
+                meta: { org: true, channels: true, fullHeight: true },
+              },
+              {
+                path: 'channels/new',
+                redirect: { name: 'org-channels', query: { action: 'new' } },
+              },
+              {
+                path: 'channels/:channelId',
+                redirect: (route) => ({ name: 'org-channels', query: { edit: route.params.channelId } }),
               },
             ],
           },
           { path: 'prompts', name: 'prompts', redirect: { name: 'org-prompts' } },
           { path: 'prompts/:promptId', redirect: { name: 'org-prompts' } },
           { path: 'assistants', name: 'assistants', redirect: { name: 'org-assistants' } },
+          {
+            path: 'tasks',
+            name: 'tasks',
+            component: TasksView,
+            meta: { tasks: true, fullHeight: true },
+          },
+          {
+            path: 'tasks/new',
+            name: 'task-new',
+            component: TasksView,
+            meta: { tasks: true, fullHeight: true },
+          },
+          {
+            path: 'tasks/:taskId/edit',
+            name: 'task-edit',
+            component: TasksView,
+            meta: { tasks: true, fullHeight: true },
+          },
+          {
+            path: 'tasks/:taskId',
+            name: 'task-detail',
+            component: TasksView,
+            meta: { tasks: true, fullHeight: true },
+          },
+          {
+            path: 'knowledge',
+            name: 'knowledge',
+            component: KnowledgeView,
+            meta: { knowledge: true, fullHeight: true },
+          },
+          {
+            path: 'knowledge/:kbSlug',
+            name: 'knowledge-base',
+            component: KnowledgeView,
+            meta: { knowledge: true, fullHeight: true },
+          },
           {
             path: 'models',
             component: EmptyWorkspace,
@@ -103,6 +194,7 @@ export function createAppRouter() {
             children: [
               { path: '', redirect: { name: 'settings-appearance' } },
               { path: 'appearance', name: 'settings-appearance', component: EmptyWorkspace },
+              { path: 'roles', redirect: { name: 'org-employees' } },
               { path: 'prompts', name: 'settings-prompts', redirect: { name: 'org-prompts' } },
               { path: 'models', name: 'settings-models', redirect: { name: 'models' } },
               { path: 'agents', redirect: { name: 'agents' } },

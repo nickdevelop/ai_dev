@@ -16,7 +16,18 @@ import { createChatGroupRoutes, createChatRoutes } from "./modules/chat/routes.t
 import { PureChatService } from "./modules/chat/service.ts";
 import { UnifiedEventBus } from "./modules/events/bus.ts";
 import { createEventBusRoutes } from "./modules/events/routes.ts";
+import { createBotRoutes } from "./modules/bot/routes.ts";
+import { BotService } from "./modules/bot/service.ts";
+import { createKnowledgeRoutes } from "./modules/knowledge/routes.ts";
+import { KnowledgeService } from "./modules/knowledge/service.ts";
+import { createMcpGatewayRoutes } from "./modules/mcp/gateway.ts";
 import { createMcpRoutes } from "./modules/mcp/routes.ts";
+import { createMemoryRoutes, createMemorySettingsRoutes } from "./modules/memory/routes.ts";
+import { MemoryService } from "./modules/memory/service.ts";
+import { createRoleRoutes } from "./modules/roles/routes.ts";
+import { RoleService } from "./modules/roles/service.ts";
+import { createTaskRoutes } from "./modules/tasks/routes.ts";
+import { TaskService } from "./modules/tasks/service.ts";
 import { McpService } from "./modules/mcp/service.ts";
 import { createModelRoutes, createModelServiceRoutes } from "./modules/models/routes.ts";
 import { ModelConfigService } from "./modules/models/service.ts";
@@ -50,6 +61,11 @@ export interface AppRuntime {
   sessions: CodingSessionService;
   chats: PureChatService;
   mcp: McpService;
+  knowledge: KnowledgeService;
+  memory: MemoryService;
+  roles: RoleService;
+  tasks: TaskService;
+  bot: BotService;
   bus: UnifiedEventBus;
   interactions: InteractionCoordinator;
   close: () => void;
@@ -67,17 +83,29 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   const projects = new ProjectService(appDb);
   const mcp = new McpService(appDb, cipher);
 
+  const knowledge = new KnowledgeService(appDb, projects, options.dataDir, "builtin");
+  const memory = new MemoryService(appDb, models, projects, options.fetcher);
+  const roles = new RoleService(appDb);
+
+  // Register platform built-in MCP providers (knowledge + memory) into unified MCP gateway
+  mcp.registerPlatformProvider(knowledge.buildMcpProvider());
+  mcp.registerPlatformProvider(memory.buildMcpProvider());
+
   const piEngine = new PiEngine({
     dataDir: options.dataDir,
     modelConfig: models,
+    mcp,
     blobs: appDb.blobs,
     fetcher: options.fetcher,
     customStreamFn: options.customStreamFn,
     homeDir: options.homeDir,
   });
 
-  const sessions = new CodingSessionService(appDb, projects, agents, piEngine, interactions, bus);
-  const chats = new PureChatService(appDb, models, piEngine, bus);
+  const sessions = new CodingSessionService(appDb, projects, agents, piEngine, interactions, bus, mcp);
+  const chats = new PureChatService(appDb, models, piEngine, bus, memory);
+  const tasks = new TaskService(appDb, sessions, bus);
+  const bot = new BotService(appDb, cipher, chats, sessions, bus);
+  tasks.startScheduler();
 
   const app = new Hono();
 
@@ -116,8 +144,15 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   app.route("/api/sessions", createGlobalSessionsRoutes(sessions));
   app.route("/api/chats", createChatRoutes(chats, piEngine));
   app.route("/api/chat-groups", createChatGroupRoutes(chats));
+  app.route("/mcp", createMcpGatewayRoutes(mcp));
   app.route("/api/mcp", createMcpRoutes(mcp));
   app.route("/api/prompts", createPromptsRoutes(appDb));
+  app.route("/api/knowledge", createKnowledgeRoutes(knowledge));
+  app.route("/api/memories", createMemoryRoutes(memory));
+  app.route("/api/settings/memory", createMemorySettingsRoutes(memory));
+  app.route("/api/roles", createRoleRoutes(roles));
+  app.route("/api/tasks", createTaskRoutes(tasks));
+  app.route("/api/bot", createBotRoutes(bot));
 
   // Static frontend assets + SPA fallback
   const distRoot = options.webDistDir ? resolve(options.webDistDir) : "";
@@ -161,8 +196,17 @@ export function createApp(options: CreateAppOptions): AppRuntime {
     sessions,
     chats,
     mcp,
+    knowledge,
+    memory,
+    roles,
+    tasks,
+    bot,
     bus,
     interactions,
-    close: () => appDb.close(),
+    close: () => {
+      tasks.stopScheduler();
+      void bot.stopAll();
+      appDb.close();
+    },
   };
 }

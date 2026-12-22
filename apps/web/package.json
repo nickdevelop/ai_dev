@@ -10,6 +10,7 @@
     "typecheck": "vue-tsc -p tsconfig.typecheck.json"
   },
   "dependencies": {
+    "@dev-platform/shared": "workspace:*",
     "@element-plus/icons-vue": "^2.3.2",
     "@plantuml/core": "1.2026.8",
     "dompurify": "^3.4.16",
@@ -19,12 +20,13 @@
     "mermaid": "^12.3.0",
     "monaco-editor": "^0.58.0",
     "pinia": "^4.0.3",
+    "qrcode": "^1.5.4",
     "vue": "^3.5.43",
-    "vue-router": "^5.4.0",
-    "@dev-platform/shared": "workspace:*"
+    "vue-router": "^5.4.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.0.9",
     "autoprefixer": "^10.6.1",
     "postcss": "^8.5.31",

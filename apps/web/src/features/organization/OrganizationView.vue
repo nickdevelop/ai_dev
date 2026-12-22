@@ -1,28 +1,38 @@
 <script setup lang="ts">
 // OrganizationView: Main container for Organization center.
-// Hosts unified .page-header + .org-tabs-bar (AI 提示词 & AI 助手) above the routed views.
+// Hosts unified .page-header + grouped .org-tabs-bar (AI 提示词、记忆库、AI 助手、AI 员工、消息渠道)
+// above the routed organization views.
 import { computed, onMounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { usePromptsStore } from '../../stores/prompts'
+import { useMemoriesStore } from '../../stores/memories'
 import { useChatsStore } from '../../stores/chats'
+import { useRolesStore } from '../../stores/roles'
+import { useBotStore } from '../../stores/bot'
 
 const route = useRoute()
 const router = useRouter()
 
 const promptsStore = usePromptsStore()
+const memoriesStore = useMemoriesStore()
 const chatsStore = useChatsStore()
+const rolesStore = useRolesStore()
+const botStore = useBotStore()
 
 onMounted(() => {
   // Best-effort lightweight count warm-up; individual pages still own loading.
   if (promptsStore.prompts.length === 0 && !promptsStore.loading) void promptsStore.loadPrompts()
+  if (memoriesStore.memories.length === 0 && !memoriesStore.loading) void memoriesStore.loadMemories()
   if (chatsStore.groups.length === 0 && !chatsStore.groupsLoading) void chatsStore.loadGroups()
+  if (rolesStore.roles.length === 0 && !rolesStore.loading) void rolesStore.loadRoles()
+  if (botStore.channels.length === 0 && !botStore.loading) void botStore.loadAll()
 })
 
 interface OrgTabItem {
   name: string
   path: string
   label: string
-  group: 'asset' | 'workforce'
+  group: 'asset' | 'workforce' | 'channel'
   count: () => number | null
 }
 
@@ -35,11 +45,32 @@ const tabs: OrgTabItem[] = [
     count: () => promptsStore.prompts.length || null,
   },
   {
+    name: 'org-memories',
+    path: '/org/memories',
+    label: '记忆库',
+    group: 'asset',
+    count: () => memoriesStore.total || memoriesStore.memories.length || null,
+  },
+  {
     name: 'org-assistants',
     path: '/org/assistants',
     label: 'AI 助手',
     group: 'workforce',
     count: () => chatsStore.groups.length || null,
+  },
+  {
+    name: 'org-employees',
+    path: '/org/employees',
+    label: 'AI 员工',
+    group: 'workforce',
+    count: () => rolesStore.roles.length || null,
+  },
+  {
+    name: 'org-channels',
+    path: '/org/channels',
+    label: '消息渠道',
+    group: 'channel',
+    count: () => botStore.channels.length || null,
   },
 ]
 
@@ -69,7 +100,7 @@ function showSeparatorBefore(index: number): boolean {
           <h1 class="page-title">组织与团队</h1>
         </div>
         <p class="page-subtitle">
-          统一治理 AI 提示词与 AI 助手配置
+          统一治理提示词、长期记忆、AI 助手、专职数字员工与外部消息渠道
         </p>
       </div>
     </header>

@@ -11,6 +11,9 @@
     "@agentclientprotocol/sdk": "2.15.0",
     "drizzle-orm": "0.45.4",
     "hono": "5.0.4",
-    "zod": "3.25.76"
+    "zod": "3.25.76",
+    "yaml": "^2.7.0",
+    "croner": "^9.0.0",
+    "@tencent-weclaw/weclaw-channel-sdk": "latest"
   }
 }

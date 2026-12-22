@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { blob, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const appConfigs = sqliteTable("app_configs", {
   key: text("key").primaryKey(),
@@ -69,6 +69,8 @@ export const projects = sqliteTable("projects", {
   name: text("name").notNull(),
   path: text("path").notNull().unique(),
   isGit: integer("is_git", { mode: "boolean" }).notNull().default(false),
+  isSystem: integer("is_system", { mode: "boolean" }).notNull().default(false),
+  systemKey: text("system_key").notNull().default(""),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -214,6 +216,120 @@ export const coderPlugins = sqliteTable("coder_plugins", {
   description: text("description").notNull().default(""),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   hooksJson: text("hooks_json").notNull().default("{}"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+
+export const knowledgeBases = sqliteTable("knowledge_bases", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  isInbox: integer("is_inbox", { mode: "boolean" }).notNull().default(false),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const memories = sqliteTable("memories", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  scope: text("scope").notNull().default("global"),
+  projectId: integer("project_id").notNull().default(0),
+  category: text("category").notNull().default("fact"),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  tagsJson: text("tags_json").notNull().default("[]"),
+  importance: integer("importance").notNull().default(3),
+  source: text("source").notNull().default("manual"),
+  sourceSessionId: text("source_session_id").notNull().default(""),
+  dedupKey: text("dedup_key").notNull().default(""),
+  embeddingBlob: blob("embedding_blob", { mode: "buffer" }),
+  embeddingModel: text("embedding_model").notNull().default(""),
+  embeddingDim: integer("embedding_dim").notNull().default(0),
+  hitCount: integer("hit_count").notNull().default(0),
+  lastUsedAt: text("last_used_at").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const agentRoles = sqliteTable("agent_roles", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().unique(),
+  description: text("description").notNull().default(""),
+  backend: text("backend").notNull().default("builtin"),
+  model: text("model").notNull().default(""),
+  promptId: integer("prompt_id").notNull().default(0),
+  systemPrompt: text("system_prompt").notNull().default(""),
+  icon: text("icon").notNull().default(""),
+  color: text("color").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const tasks = sqliteTable("tasks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  taskType: text("task_type").notNull().default("standard"),
+  projectId: integer("project_id").notNull(),
+  worktreeId: integer("worktree_id").notNull().default(0),
+  backend: text("backend").notNull().default("builtin"),
+  model: text("model").notNull().default(""),
+  promptTemplate: text("prompt_template").notNull().default(""),
+  scheduleType: text("schedule_type").notNull().default("manual"),
+  scheduledAt: text("scheduled_at").notNull().default(""),
+  cronExpr: text("cron_expr").notNull().default(""),
+  scheduleEnabled: integer("schedule_enabled", { mode: "boolean" }).notNull().default(false),
+  lastRunAt: text("last_run_at").notNull().default(""),
+  nextRunAt: text("next_run_at").notNull().default(""),
+  lastRunStatus: text("last_run_status").notNull().default("idle"),
+  status: text("status").notNull().default("active"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const taskRuns = sqliteTable("task_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  taskId: integer("task_id")
+    .notNull()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  sessionId: text("session_id").notNull().default(""),
+  triggerType: text("trigger_type").notNull().default("manual"),
+  status: text("status").notNull().default("running"),
+  prompt: text("prompt").notNull().default(""),
+  error: text("error").notNull().default(""),
+  triggeredAt: text("triggered_at").notNull(),
+  finishedAt: text("finished_at").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+});
+
+export const botChannels = sqliteTable("bot_channels", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  channelType: text("channel_type").notNull().default("wechat"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  status: text("status").notNull().default("unconfigured"),
+  lastError: text("last_error").notNull().default(""),
+  credentialsEnc: text("credentials_enc").notNull().default(""),
+  accountId: text("account_id").notNull().default(""),
+  targetMode: text("target_mode").notNull().default("assistant"),
+  modelId: integer("model_id").notNull().default(0),
+  promptId: integer("prompt_id").notNull().default(0),
+  systemPrompt: text("system_prompt").notNull().default(""),
+  defaultProjectId: integer("default_project_id").notNull().default(0),
+  worktreeId: integer("worktree_id").notNull().default(0),
+  defaultBackend: text("default_backend").notNull().default("builtin"),
+  agentModel: text("agent_model").notNull().default(""),
+  chatGroupId: integer("chat_group_id").notNull().default(0),
+  chatId: integer("chat_id").notNull().default(0),
+  activeSessionId: text("active_session_id").notNull().default(""),
+  typingIndicator: integer("typing_indicator", { mode: "boolean" }).notNull().default(true),
+  autoNotify: integer("auto_notify", { mode: "boolean" }).notNull().default(true),
+  maxReplyLength: integer("max_reply_length").notNull().default(4000),
+  enableMcp: integer("enable_mcp", { mode: "boolean" }).notNull().default(false),
+  enabledMcpServersJson: text("enabled_mcp_servers_json").notNull().default("[]"),
+  lastConnectedAt: text("last_connected_at").notNull().default(""),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

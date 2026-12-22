@@ -128,12 +128,51 @@ export class ProjectService {
 
   listProjects(): ProjectDto[] {
     const rows = this.appDb.db.select().from(projects).all();
-    return rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      path: r.path,
-      isGit: existsSync(join(r.path, ".git")),
-    }));
+    return rows
+      .filter((r) => !r.isSystem)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        path: r.path,
+        isGit: existsSync(join(r.path, ".git")),
+      }));
+  }
+
+  ensureSystemProject(systemKey: string, name: string, dir: string): ProjectDto {
+    const absPath = resolve(dir.trim());
+    mkdirSync(absPath, { recursive: true });
+    const rows = this.appDb.db.select().from(projects).all();
+    const existing = rows.find((r) => r.systemKey === systemKey || r.path === absPath);
+    const now = new Date().toISOString();
+    if (existing) {
+      if (!existing.isSystem || existing.systemKey !== systemKey || existing.path !== absPath) {
+        this.appDb.db
+          .update(projects)
+          .set({ isSystem: true, systemKey, path: absPath, name, updatedAt: now })
+          .where(eq(projects.id, existing.id))
+          .run();
+      }
+      return {
+        id: existing.id,
+        name,
+        path: absPath,
+        isGit: existsSync(join(absPath, ".git")),
+      };
+    }
+    const inserted = this.appDb.db
+      .insert(projects)
+      .values({
+        name,
+        path: absPath,
+        isGit: existsSync(join(absPath, ".git")),
+        isSystem: true,
+        systemKey,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    return { id: inserted.id, name: inserted.name, path: inserted.path, isGit: inserted.isGit };
   }
 
   getProject(id: number): ProjectDto | null {

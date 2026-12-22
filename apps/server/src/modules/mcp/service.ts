@@ -73,7 +73,44 @@ interface GatewayConfig {
   syncedAgents: Record<string, { synced: boolean; configPath?: string; detail?: string }>;
 }
 
+
+export interface PlatformToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  execute: (args: Record<string, unknown>) => Promise<unknown> | unknown;
+}
+
+export interface PlatformToolProvider {
+  slug: string;
+  name: string;
+  description: string;
+  tools: PlatformToolDefinition[];
+}
+
+export interface EnabledMcpTool {
+  serverSlug: string;
+  kind: "builtin" | "external";
+  rawName: string;
+  exposedName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface AcpMcpServerSpec {
+  type: "http";
+  name: string;
+  url: string;
+  headers: Array<{ name: string; value: string }>;
+}
+
 export class McpService {
+  private platformProviders = new Map<string, PlatformToolProvider>();
+
+  registerPlatformProvider(provider: PlatformToolProvider): void {
+    this.platformProviders.set(provider.slug, provider);
+  }
+
   constructor(
     private appDb: AppDb,
     private cipher: SecretCipher,
@@ -183,7 +220,147 @@ export class McpService {
 
   listServers(): McpServerDto[] {
     const rows = this.appDb.db.select().from(mcpServers).all();
-    return rows.map((r) => this.toDto(r));
+    const externalDtos = rows.map((r) => this.toDto(r));
+    const builtinDtos: McpServerDto[] = [];
+    let syntheticId = -1;
+    for (const provider of this.platformProviders.values()) {
+      const cfgRows = this.appDb.db
+        .select()
+        .from(mcpToolConfigs)
+        .where(eq(mcpToolConfigs.serverSlug, provider.slug))
+        .all();
+      const cfgMap = new Map(cfgRows.map((c) => [c.rawName, c]));
+      const tools: McpToolSummary[] = provider.tools.map((t) => {
+        const cfg = cfgMap.get(t.name);
+        const alias = cfg?.alias || "";
+        return {
+          rawName: t.name,
+          exposedName: alias || t.name,
+          description: cfg?.customDescription || t.description,
+          enabled: cfg ? cfg.enabled : true,
+          alias: alias || undefined,
+          customDescription: cfg?.customDescription || undefined,
+          inputSchema: t.inputSchema,
+        };
+      });
+      builtinDtos.push({
+        id: syntheticId--,
+        kind: "builtin",
+        slug: provider.slug,
+        name: provider.name,
+        description: provider.description,
+        transport: "http",
+        enabled: true,
+        status: "connected",
+        tools,
+        toolCount: tools.length,
+        enabledToolCount: tools.filter((t) => t.enabled).length,
+      });
+    }
+    return [...builtinDtos, ...externalDtos];
+  }
+
+  getEnabledTools(opts?: { allowedServerSlugs?: string[] }): EnabledMcpTool[] {
+    const allowed =
+      opts?.allowedServerSlugs && opts.allowedServerSlugs.length > 0
+        ? new Set(opts.allowedServerSlugs)
+        : null;
+    const servers = this.listServers();
+    const out: EnabledMcpTool[] = [];
+    for (const srv of servers) {
+      if (!srv.enabled) continue;
+      if (allowed && !allowed.has(srv.slug)) continue;
+      for (const tool of srv.tools) {
+        if (!tool.enabled) continue;
+        out.push({
+          serverSlug: srv.slug,
+          kind: srv.kind,
+          rawName: tool.rawName,
+          exposedName: tool.exposedName || tool.rawName,
+          description: tool.description || "",
+          inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {
+            type: "object",
+            properties: {},
+          },
+        });
+      }
+    }
+    return out;
+  }
+
+  async callTool(exposedName: string, args: Record<string, unknown>): Promise<unknown> {
+    const enabled = this.getEnabledTools();
+    const target = enabled.find((t) => t.exposedName === exposedName || t.rawName === exposedName);
+    if (!target) {
+      throw new Error(`MCP tool not found or disabled: ${exposedName}`);
+    }
+
+    if (target.kind === "builtin") {
+      const provider = this.platformProviders.get(target.serverSlug);
+      const tool = provider?.tools.find((t) => t.name === target.rawName);
+      if (!tool) {
+        throw new Error(`Platform MCP tool handler missing: ${target.serverSlug}/${target.rawName}`);
+      }
+      return await tool.execute(args ?? {});
+    }
+
+    // External HTTP MCP server invocation
+    const row = this.appDb.db
+      .select()
+      .from(mcpServers)
+      .where(eq(mcpServers.slug, target.serverSlug))
+      .get();
+    if (!row || !row.enabled) {
+      throw new Error(`External MCP server unavailable: ${target.serverSlug}`);
+    }
+    if (row.transport !== "http" || !row.url) {
+      throw new Error(`External MCP server ${row.slug} requires HTTP transport for gateway proxy`);
+    }
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (row.headersEnc) {
+      try {
+        Object.assign(headers, JSON.parse(this.cipher.decrypt(row.headersEnc)));
+      } catch {
+        // ignore
+      }
+    }
+    const res = await fetch(row.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: Date.now(),
+        method: "tools/call",
+        params: { name: target.rawName, arguments: args ?? {} },
+      }),
+      signal: AbortSignal.timeout((row.timeoutSeconds || 30) * 1000),
+    });
+    if (!res.ok) {
+      throw new Error(`External MCP tool call failed: HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { result?: unknown; error?: { message?: string } };
+    if (data.error) {
+      throw new Error(data.error.message || "External MCP tool call error");
+    }
+    return data.result;
+  }
+
+  getAcpMcpServers(baseUrl: string): AcpMcpServerSpec[] {
+    const cfg = this.getGatewayConfig();
+    if (!cfg.enabled) return [];
+    const tools = this.getEnabledTools();
+    if (tools.length === 0) return [];
+    const cleanBase = baseUrl.replace(/\/+$/, "");
+    return [
+      {
+        type: "http",
+        name: "dev-platform",
+        url: `${cleanBase}/mcp`,
+        headers: cfg.token
+          ? [{ name: "Authorization", value: `Bearer ${cfg.token}` }]
+          : [],
+      },
+    ];
   }
 
   getServerById(id: number): McpServerDto | null {

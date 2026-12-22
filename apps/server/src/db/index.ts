@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   path TEXT NOT NULL UNIQUE,
   is_git INTEGER NOT NULL DEFAULT 0,
+  is_system INTEGER NOT NULL DEFAULT 0,
+  system_key TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -233,6 +235,120 @@ CREATE TABLE IF NOT EXISTS coder_plugins (
   updated_at TEXT NOT NULL
 );
 
+
+CREATE TABLE IF NOT EXISTS knowledge_bases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  is_inbox INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope TEXT NOT NULL DEFAULT 'global',
+  project_id INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL DEFAULT 'fact',
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  importance INTEGER NOT NULL DEFAULT 3,
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_session_id TEXT NOT NULL DEFAULT '',
+  dedup_key TEXT NOT NULL DEFAULT '',
+  embedding_blob BLOB,
+  embedding_model TEXT NOT NULL DEFAULT '',
+  embedding_dim INTEGER NOT NULL DEFAULT 0,
+  hit_count INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_scope_proj ON memories(scope, project_id);
+
+CREATE TABLE IF NOT EXISTS agent_roles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  backend TEXT NOT NULL DEFAULT 'builtin',
+  model TEXT NOT NULL DEFAULT '',
+  prompt_id INTEGER NOT NULL DEFAULT 0,
+  system_prompt TEXT NOT NULL DEFAULT '',
+  icon TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  task_type TEXT NOT NULL DEFAULT 'standard',
+  project_id INTEGER NOT NULL,
+  worktree_id INTEGER NOT NULL DEFAULT 0,
+  backend TEXT NOT NULL DEFAULT 'builtin',
+  model TEXT NOT NULL DEFAULT '',
+  prompt_template TEXT NOT NULL DEFAULT '',
+  schedule_type TEXT NOT NULL DEFAULT 'manual',
+  scheduled_at TEXT NOT NULL DEFAULT '',
+  cron_expr TEXT NOT NULL DEFAULT '',
+  schedule_enabled INTEGER NOT NULL DEFAULT 0,
+  last_run_at TEXT NOT NULL DEFAULT '',
+  next_run_at TEXT NOT NULL DEFAULT '',
+  last_run_status TEXT NOT NULL DEFAULT 'idle',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL DEFAULT '',
+  trigger_type TEXT NOT NULL DEFAULT 'manual',
+  status TEXT NOT NULL DEFAULT 'running',
+  prompt TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  triggered_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_runs_tid ON task_runs(task_id, id);
+
+CREATE TABLE IF NOT EXISTS bot_channels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  channel_type TEXT NOT NULL DEFAULT 'wechat',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'unconfigured',
+  last_error TEXT NOT NULL DEFAULT '',
+  credentials_enc TEXT NOT NULL DEFAULT '',
+  account_id TEXT NOT NULL DEFAULT '',
+  target_mode TEXT NOT NULL DEFAULT 'assistant',
+  model_id INTEGER NOT NULL DEFAULT 0,
+  prompt_id INTEGER NOT NULL DEFAULT 0,
+  system_prompt TEXT NOT NULL DEFAULT '',
+  default_project_id INTEGER NOT NULL DEFAULT 0,
+  worktree_id INTEGER NOT NULL DEFAULT 0,
+  default_backend TEXT NOT NULL DEFAULT 'builtin',
+  agent_model TEXT NOT NULL DEFAULT '',
+  chat_group_id INTEGER NOT NULL DEFAULT 0,
+  chat_id INTEGER NOT NULL DEFAULT 0,
+  active_session_id TEXT NOT NULL DEFAULT '',
+  typing_indicator INTEGER NOT NULL DEFAULT 1,
+  auto_notify INTEGER NOT NULL DEFAULT 1,
+  max_reply_length INTEGER NOT NULL DEFAULT 4000,
+  enable_mcp INTEGER NOT NULL DEFAULT 0,
+  enabled_mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+  last_connected_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   entity_type UNINDEXED,
   entity_id UNINDEXED,
@@ -254,6 +370,17 @@ export function createAppDb(dataDir: string): AppDb {
   raw.exec("PRAGMA foreign_keys = ON;");
   raw.exec("PRAGMA busy_timeout = 5000;");
   raw.exec(INIT_SQL);
+  // Safe additive column migrations for existing databases
+  for (const alterSql of [
+    "ALTER TABLE projects ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE projects ADD COLUMN system_key TEXT NOT NULL DEFAULT '';",
+  ]) {
+    try {
+      raw.exec(alterSql);
+    } catch {
+      // Column already exists
+    }
+  }
 
   const wrapStmt = (sql: string) => {
     const stmt = raw.prepare(sql);

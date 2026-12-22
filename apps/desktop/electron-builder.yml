@@ -6,12 +6,15 @@ directories:
 files:
   - dist/**/*
   - "!dist/server.mjs"
+  - assets/**/*
   - package.json
 extraResources:
   - from: dist/server.mjs
     to: server/server.mjs
   - from: ../web/dist
     to: web/dist
+  - from: assets
+    to: assets
 npmRebuild: false
 linux:
   target:

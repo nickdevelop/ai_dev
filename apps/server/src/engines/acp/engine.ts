@@ -14,6 +14,7 @@ export interface AcpRunRequest {
   backend: AcpBackendId;
   cwd: string;
   prompt: string;
+  mcpServers?: Array<{ type: "http"; name: string; url: string; headers: Array<{ name: string; value: string }> }>;
   model?: string;
   permissionMode?: string;
   customPath?: string;
@@ -261,7 +262,7 @@ export async function runAcpTurn(req: AcpRunRequest): Promise<AcpRunResult> {
 
       const sessionRes = await ctx.request("session/new", {
         cwd: req.cwd,
-        mcpServers: [],
+        mcpServers: (req.mcpServers ?? []) as any,
       });
       nativeSessionId = sessionRes.sessionId;
 

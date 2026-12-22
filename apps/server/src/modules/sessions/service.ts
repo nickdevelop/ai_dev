@@ -12,6 +12,7 @@ import {
   type Capabilities,
 } from "../agents/service.ts";
 import type { UnifiedEventBus } from "../events/bus.ts";
+import type { McpService } from "../mcp/service.ts";
 import type { ProjectService } from "../projects/service.ts";
 
 export interface NormalizedEvent {
@@ -89,6 +90,7 @@ export class CodingSessionService {
     private piEngine: PiEngine,
     private interactions: InteractionCoordinator,
     private bus: UnifiedEventBus,
+    private mcp?: McpService,
   ) {
     this.bus.registerSnapshotProvider("sessions", (targetId) => {
       const active = this.activeTurns.get(targetId);
@@ -423,6 +425,7 @@ export class CodingSessionService {
           backend: sessionRow.backend,
           cwd,
           prompt,
+          mcpServers: this.mcp?.getAcpMcpServers(`http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`),
           model: model || undefined,
           permissionMode: cfg.permissionMode || sessionRow.permissionMode,
           customPath: cfg.path || undefined,
@@ -492,6 +495,7 @@ export class CodingSessionService {
           sessionId: sessionRow.id,
           cwd,
           prompt,
+          mcpServers: this.mcp?.getAcpMcpServers(`http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`),
           modelSelector: model || undefined,
           history: historyBefore,
           signal,

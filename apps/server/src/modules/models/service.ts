@@ -406,6 +406,39 @@ export class ModelConfigService {
     };
   }
 
+  resolveEmbeddingModel(modelId?: number): ResolvedModelCredential | null {
+    const svcRows = this.appDb.db.select().from(modelServices).all();
+    const modelRows = this.appDb.db.select().from(models).all();
+    const svcMap = new Map(svcRows.map((s) => [s.id, s]));
+
+    let match: (typeof modelRows)[number] | undefined;
+    if (typeof modelId === "number" && modelId > 0) {
+      match = modelRows.find((m) => m.id === modelId && m.modelType === "embedding");
+    }
+    if (!match) {
+      match = modelRows.find(
+        (m) => m.enabled && m.modelType === "embedding" && svcMap.get(m.serviceId)?.enabled,
+      );
+    }
+    if (!match) return null;
+    const svc = svcMap.get(match.serviceId);
+    if (!svc) return null;
+
+    return {
+      numericId: match.id,
+      serviceId: svc.id,
+      serviceName: svc.name,
+      baseUrl: svc.baseUrl,
+      apiKey: svc.apiKeyEnc ? this.cipher.decrypt(svc.apiKeyEnc) : "",
+      modelId: match.modelId,
+      modelName: match.name,
+      contextTokens: match.contextTokens,
+      outputTokens: match.outputTokens,
+      supportsTools: false,
+      supportsImage: false,
+    };
+  }
+
   private toModelDto(m: typeof models.$inferSelect, serviceEnabled: boolean): ModelDto {
     return {
       id: m.id,

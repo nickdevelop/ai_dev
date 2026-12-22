@@ -2,7 +2,7 @@
   "name": "@dev-platform/desktop",
   "version": "2.0.0-alpha.3",
   "private": true,
-  "main": "dist/main.js",
+  "main": "dist/main/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json && bun run build:server",
     "build:server": "bun run ../../scripts/build-desktop-server.ts",

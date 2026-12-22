@@ -6,6 +6,7 @@
 // project: the list shows the newest 10 and a 「更多」 button appends the next 10.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { listProjectSessions, type AgentSession } from '../../api/sessions'
+import { listTaskSessionIds } from '../../api/tasks'
 import { useProjectsStore } from '../../stores/projects'
 import { useSessionsStore } from '../../stores/sessions'
 import { useWorktreesStore } from '../../stores/worktrees'
@@ -61,7 +62,7 @@ async function loadProject(projectId: number) {
     const limit = visibleCountFor(projectId)
     const [list, taskIds] = await Promise.all([
       listProjectSessions(projectId, { limit }),
-      Promise.resolve([] as string[]),
+      listTaskSessionIds(projectId).catch(() => []),
       worktreesStore.load(projectId).catch(() => undefined),
     ])
     sessionsByProject.value = { ...sessionsByProject.value, [projectId]: list.sessions }

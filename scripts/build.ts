@@ -29,6 +29,9 @@ const BUILD_ONLY_PREFIXES = [
   "fsevents",
   "@parcel",
   "@swc",
+  "napi-windows-process-start-time",
+  "silk-wasm",
+  "@tencent-weclaw/weclaw-channel-sdk",
 ];
 
 function isBuildOnlyPackage(relPath: string): boolean {
