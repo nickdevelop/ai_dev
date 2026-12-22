@@ -1,0 +1,544 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { createApp, type AppRuntime } from "../src/app.ts";
+import { ACP_ADAPTERS } from "../src/engines/acp/adapters.ts";
+import { probeAcpModels } from "../src/engines/acp/models.ts";
+import { PiEngine } from "../src/engines/pi/engine.ts";
+
+function makeMockStreamFn(replyText: string): StreamFn {
+  return () => {
+    const stream = createAssistantMessageEventStream();
+    queueMicrotask(() => {
+      const msg = {
+        role: "assistant" as const,
+        content: [{ type: "text" as const, text: replyText }],
+        api: "openai-completions" as const,
+        provider: "openai-compatible",
+        model: "mock-model",
+        usage: {
+          input: 12,
+          output: 8,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 20,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "stop" as const,
+        timestamp: Date.now(),
+      };
+      stream.push({ type: "start", partial: { ...msg, content: [] } });
+      stream.push({ type: "text_start", contentIndex: 0, partial: msg });
+      stream.push({ type: "text_delta", contentIndex: 0, delta: replyText, partial: msg });
+      stream.push({ type: "text_end", contentIndex: 0, content: replyText, partial: msg });
+      stream.push({ type: "done", reason: "stop", message: msg });
+    });
+    return stream;
+  };
+}
+
+function extractCookies(res: Response): string {
+  const raw = res.headers.getSetCookie?.() ?? [];
+  return raw.map((c) => c.split(";")[0]).join("; ");
+}
+
+describe("dev_platform v2 aligned end-to-end suite", () => {
+  let tmpDir: string;
+  let projDir: string;
+  let mockAcpScript: string;
+  let mockLlmServer: ReturnType<typeof Bun.serve>;
+  let mockLlmUrl: string;
+  let runtime: AppRuntime;
+  let authCookie = "";
+  let csrfToken = "";
+
+  const webDistDir = resolve(import.meta.dir, "..", "..", "web", "dist");
+
+  beforeAll(async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "dev-platform-v2-test-"));
+    projDir = join(tmpDir, "demo-repo");
+    Bun.spawnSync(["mkdir", "-p", projDir]);
+    writeFileSync(join(projDir, "README.md"), "# Demo Repo\nHello world\n");
+
+    // Initialize a real git repo for git route testing
+    Bun.spawnSync(["git", "init"], { cwd: projDir });
+    Bun.spawnSync(["git", "config", "user.email", "test@example.com"], { cwd: projDir });
+    Bun.spawnSync(["git", "config", "user.name", "Test User"], { cwd: projDir });
+    Bun.spawnSync(["git", "add", "."], { cwd: projDir });
+    Bun.spawnSync(["git", "commit", "-m", "init"], { cwd: projDir });
+
+    // Mock OpenAI-compatible HTTP server for fetch-models & models/test
+    mockLlmServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname.endsWith("/models")) {
+          return Response.json({
+            data: [
+              { id: "gpt-4o-mini", name: "GPT-4o Mini" },
+              { id: "deepseek-chat", name: "DeepSeek Chat" },
+            ],
+          });
+        }
+        if (u.pathname.endsWith("/chat/completions")) {
+          return Response.json({
+            id: "chatcmpl-test",
+            choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+    mockLlmUrl = `http://127.0.0.1:${mockLlmServer.port}/v1`;
+
+    // Mock ACP NDJSON agent script (implements initialize, session/new with configOptions, set_config_option, prompt)
+    mockAcpScript = join(tmpDir, "mock-acp-agent.mjs");
+    writeFileSync(
+      mockAcpScript,
+      `
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "acp_native_001",
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            name: "Model",
+            currentValue: "anthropic/claude-sonnet-4",
+            options: [
+              { value: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4" },
+              { value: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro" }
+            ]
+          },
+          {
+            id: "thought_level",
+            category: "thought_level",
+            name: "Thinking",
+            currentValue: "medium",
+            options: [
+              { value: "low", name: "Low" },
+              { value: "high", name: "High" }
+            ]
+          }
+        ]
+      }
+    });
+  } else if (msg.method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+  } else if (msg.method === "session/prompt") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "ACP_OK:" + (msg.params.prompt?.[0]?.text ?? "") }
+        }
+      }
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+      "utf8",
+    );
+
+    runtime = createApp({
+      dataDir: join(tmpDir, "data"),
+      webDistDir,
+      customStreamFn: makeMockStreamFn("PI_OK_RESPONSE"),
+    });
+  });
+
+  afterAll(() => {
+    runtime?.close();
+    mockLlmServer?.stop();
+    if (tmpDir && existsSync(tmpDir)) {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  function authedReq(path: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    if (authCookie) headers.set("Cookie", authCookie);
+    if (csrfToken && init.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase())) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+    return runtime.app.request(path, { ...init, headers });
+  }
+
+  test("1. Auth setup persists password across restart & enforces Cookie + CSRF", async () => {
+    const s0 = await runtime.app.request("/api/auth/session");
+    expect(s0.status).toBe(200);
+    const j0 = (await s0.json()) as { authenticated: boolean; needsSetup: boolean; csrfToken: string };
+    expect(j0.authenticated).toBe(false);
+    expect(j0.needsSetup).toBe(true);
+    expect(j0.csrfToken.length).toBeGreaterThan(10);
+
+    // Setup password
+    const setupRes = await runtime.app.request("/api/auth/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "my-secret-pass" }),
+    });
+    expect(setupRes.status).toBe(200);
+    const setupJson = (await setupRes.json()) as { authenticated: boolean; csrfToken: string; needsSetup: boolean };
+    expect(setupJson.authenticated).toBe(true);
+    expect(setupJson.needsSetup).toBe(false);
+    authCookie = extractCookies(setupRes);
+    csrfToken = setupJson.csrfToken;
+
+    // CSRF mismatch rejected on mutating endpoint
+    const badCsrf = await runtime.app.request("/api/prompts", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: authCookie,
+        "X-CSRF-Token": "wrong-token",
+      },
+      body: JSON.stringify({ name: "x", content: "y" }),
+    });
+    expect(badCsrf.status).toBe(403);
+
+    // Verify persistence across restart
+    const runtime2 = createApp({ dataDir: join(tmpDir, "data") });
+    const s2 = await runtime2.app.request("/api/auth/session");
+    const j2 = (await s2.json()) as { needsSetup: boolean };
+    expect(j2.needsSetup).toBe(false);
+    const login2 = await runtime2.app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "my-secret-pass" }),
+    });
+    expect(login2.status).toBe(200);
+    runtime2.close();
+  });
+
+  test("2. Model services CRUD + remote fetch-models + live models/test", async () => {
+    const fetchRes = await authedReq("/api/model-services/fetch-models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: mockLlmUrl, apiKey: "sk-test" }),
+    });
+    expect(fetchRes.status).toBe(200);
+    const fetchJson = (await fetchRes.json()) as { models: Array<{ id: string }> };
+    expect(fetchJson.models.length).toBe(2);
+
+    const createSvc = await authedReq("/api/model-services", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "MockOpenAI",
+        baseUrl: mockLlmUrl,
+        apiKey: "sk-test",
+        enabled: true,
+      }),
+    });
+    expect(createSvc.status).toBe(201);
+    const svc = (await createSvc.json()) as { id: number; hasKey: boolean; secretRef: string };
+    expect(svc.hasKey).toBe(true);
+    expect(svc.secretRef.startsWith("svc_")).toBe(true);
+
+    const addM = await authedReq(`/api/model-services/${svc.id}/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        modelId: "gpt-4o-mini",
+        name: "GPT-4o Mini",
+        modelType: "llm",
+        supportsText: true,
+        supportsImage: true,
+        supportsTools: true,
+        contextTokens: 128000,
+        outputTokens: 4096,
+        dimensions: 0,
+        enabled: true,
+      }),
+    });
+    expect(addM.status).toBe(201);
+
+    const testRes = await authedReq("/api/models/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: mockLlmUrl,
+        secretRef: svc.secretRef,
+        modelId: "gpt-4o-mini",
+        modelType: "llm",
+      }),
+    });
+    expect(testRes.status).toBe(200);
+    const testJson = (await testRes.json()) as { modelId: string; latencyMs: number };
+    expect(testJson.modelId).toBe("gpt-4o-mini");
+
+    // Builtin backend models should immediately reflect this model
+    const builtinModels = await authedReq("/api/agent-backends/builtin/models");
+    const bmJson = (await builtinModels.json()) as { models: Array<{ id: string }> };
+    expect(bmJson.models.some((m) => m.id === "MockOpenAI/gpt-4o-mini")).toBe(true);
+  });
+
+  test("3. External Agent (agy & opencode) args + ACP model sync + ACP turn execution", async () => {
+    expect(ACP_ADAPTERS.agy.acpArgs).toEqual(["acp", "--stdio"]);
+    expect(ACP_ADAPTERS.opencode.acpArgs).toEqual(["acp"]);
+
+    // Probe models via real ACP NDJSON subprocess
+    const probed = await probeAcpModels("agy", {
+      cwd: projDir,
+      commandOverride: { command: process.execPath, args: [mockAcpScript] },
+    });
+    expect(probed.length).toBe(2);
+    expect(probed[0].id).toBe("anthropic/claude-sonnet-4");
+    expect(probed[0].variants).toEqual(["low", "high"]);
+
+    // Persist via refreshBackendModels and verify API read + patch
+    const refreshed = await runtime.agents.refreshBackendModels("agy", async () => probed);
+    expect(refreshed.models.length).toBe(2);
+
+    const patchRes = await authedReq("/api/agent-backends/agy/models", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId: "google/gemini-2.5-pro", enabled: false }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as { enabled: boolean };
+    expect(patched.enabled).toBe(false);
+
+    // Register project and run a real ACP session turn
+    const regRes = await authedReq("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: projDir }),
+    });
+    expect(regRes.status).toBe(201);
+    const proj = (await regRes.json()) as { id: number; isGit: boolean };
+    expect(proj.isGit).toBe(true);
+
+    runtime.sessions.setAcpCommandOverride((b) =>
+      b === "agy" ? { command: process.execPath, args: [mockAcpScript] } : undefined,
+    );
+
+    const createSess = await authedReq(`/api/projects/${proj.id}/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        backend: "agy",
+        model: "anthropic/claude-sonnet-4#high",
+        message: "hello-acp",
+      }),
+    });
+    expect(createSess.status).toBe(201);
+    const { session } = (await createSess.json()) as { session: { id: string } };
+
+    // Wait briefly for async ACP turn to finish
+    await new Promise((r) => setTimeout(r, 400));
+    const histRes = await authedReq(`/api/projects/${proj.id}/sessions/${session.id}/history`);
+    expect(histRes.status).toBe(200);
+    const hist = (await histRes.json()) as { events: Array<{ type: string; message?: { text: string; role: string } }> };
+    const assistantMsg = hist.events.find((e) => e.type === "message" && e.message?.role === "assistant");
+    expect(assistantMsg?.message?.text).toContain("ACP_OK:hello-acp");
+  });
+
+  test("4. Builtin Pi SDK session + Pure Chat + Chat Groups + Event Bus", async () => {
+    const projs = (await (await authedReq("/api/projects")).json()) as { projects: Array<{ id: number }> };
+    const projId = projs.projects[0].id;
+
+    // Builtin coding session
+    const createSess = await authedReq(`/api/projects/${projId}/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backend: "builtin", message: "hi pi" }),
+    });
+    expect(createSess.status).toBe(201);
+    const { session } = (await createSess.json()) as { session: { id: string } };
+    await new Promise((r) => setTimeout(r, 250));
+    const hist = (await (
+      await authedReq(`/api/projects/${projId}/sessions/${session.id}/history`)
+    ).json()) as { events: Array<{ type: string; message?: { text: string; role: string } }> };
+    expect(hist.events.some((e) => e.message?.role === "assistant" && e.message.text === "PI_OK_RESPONSE")).toBe(true);
+
+    // Pure chat + group
+    const grpRes = await authedReq("/api/chat-groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "默认助手", systemPrompt: "Be helpful" }),
+    });
+    expect(grpRes.status).toBe(201);
+    const grp = (await grpRes.json()) as { id: number };
+
+    const chatRes = await authedReq("/api/chats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupId: grp.id, modelId: 1, text: "hello pure chat" }),
+    });
+    expect(chatRes.status).toBe(201);
+    const chat = (await chatRes.json()) as { id: number };
+    await new Promise((r) => setTimeout(r, 250));
+
+    // Subscribe via Event Bus and verify snapshot returns completed messages
+    const subRes = await authedReq("/api/events/bus/test-bus-1/subscriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: "chat", targetId: String(chat.id) }),
+    });
+    expect(subRes.status).toBe(200);
+    const subJson = (await subRes.json()) as { snapshot: { messages: Array<{ role: string; text: string }> } };
+    expect(subJson.snapshot.messages.some((m) => m.role === "assistant" && m.text === "PI_OK_RESPONSE")).toBe(true);
+  });
+
+  test("5. Projects Files, Git, Settings, MCP, Prompts & Static Web UI hosting", async () => {
+    const projs = (await (await authedReq("/api/projects")).json()) as { projects: Array<{ id: number }> };
+    const projId = projs.projects[0].id;
+
+    // Browse FS
+    const browse = await authedReq(`/api/fs/browse?path=${encodeURIComponent(tmpDir)}`);
+    expect(browse.status).toBe(200);
+
+    // File tree + write + git status + stage + commit
+    const writeRes = await authedReq(`/api/projects/${projId}/files/content`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "hello.txt", content: "line1\nline2\n" }),
+    });
+    expect(writeRes.status).toBe(200);
+
+    const gitStatus = (await (await authedReq(`/api/projects/${projId}/git/status`)).json()) as {
+      changes: Array<{ path: string }>;
+    };
+    expect(gitStatus.changes.some((c) => c.path === "hello.txt")).toBe(true);
+
+    const stageRes = await authedReq(`/api/projects/${projId}/git/stage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: ["hello.txt"] }),
+    });
+    expect(stageRes.status).toBe(200);
+
+    const commitRes = await authedReq(`/api/projects/${projId}/git/commit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "add hello.txt" }),
+    });
+    expect(commitRes.status).toBe(200);
+
+    // Settings, MCP, Prompts
+    const mcpOv = await authedReq("/api/mcp/overview");
+    expect(mcpOv.status).toBe(200);
+    const mcpJson = (await mcpOv.json()) as { gatewayEnabled: boolean; agents: unknown[] };
+    expect(mcpJson.gatewayEnabled).toBe(true);
+    expect(mcpJson.agents.length).toBe(3);
+
+    const promptRes = await authedReq("/api/prompts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Code Reviewer", type: "role", content: "Review carefully" }),
+    });
+    expect(promptRes.status).toBe(201);
+
+    // Static frontend hosting
+    if (existsSync(join(webDistDir, "index.html"))) {
+      const uiRes = await runtime.app.request("/");
+      expect(uiRes.status).toBe(200);
+      const html = await uiRes.text();
+      expect(html).toContain("<div id=\"app\">");
+    }
+  });
+
+  test("6. PiEngine pi-code uses Pi default prompt & 4 default tools and sends tools in HTTP payload", async () => {
+    const capturedBodies: Array<Record<string, any>> = [];
+    let callCount = 0;
+
+    const fakeFetcher: typeof fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      callCount++;
+      const parsed = JSON.parse(String(init?.body ?? "{}"));
+      capturedBodies.push(parsed);
+
+      const sseChunks =
+        callCount === 1
+          ? [
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    delta: {
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "call_read_1",
+                          type: "function",
+                          function: { name: "read", arguments: JSON.stringify({ path: "README.md" }) },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              })}\n\n`,
+              "data: [DONE]\n\n",
+            ]
+          : [
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: "README checked via Pi read tool." } }],
+              })}\n\n`,
+              "data: [DONE]\n\n",
+            ];
+
+      return new Response(sseChunks.join(""), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+
+    const piEngine = new PiEngine({
+      dataDir: join(tmpDir, "data"),
+      modelConfig: runtime.models,
+      blobs: runtime.blobs,
+      fetcher: fakeFetcher,
+    });
+
+    const events: Array<{ type: string; name?: string; output?: string }> = [];
+    const res = await piEngine.runTurn({
+      mode: "pi-code",
+      sessionId: "sess_pi_default_tools",
+      cwd: projDir,
+      prompt: "Read README.md",
+      history: [],
+      signal: new AbortController().signal,
+      onEvent: (ev) => events.push({ type: ev.type, name: ev.name, output: ev.output }),
+    });
+
+    expect(callCount).toBe(2);
+    expect(res.text).toBe("README checked via Pi read tool.");
+
+    const firstReq = capturedBodies[0];
+    const toolNames = (firstReq.tools ?? []).map((t: any) => t.function?.name);
+    expect(toolNames).toEqual(["read", "bash", "edit", "write"]);
+
+    const sysMsg = (firstReq.messages ?? []).find((m: any) => m.role === "system");
+    expect(sysMsg?.content).toContain("You are a coding assistant running inside pi, a coding agent harness.");
+    expect(sysMsg?.content).toContain("<tools>");
+    expect(sysMsg?.content).toContain("<rules>");
+    expect(sysMsg?.content).toContain("<cwd>");
+
+    // Verify tool execution actually ran and fed tool result back to the second LLM call
+    expect(events.some((e) => e.type === "tool_call" && e.name === "read")).toBe(true);
+    expect(events.some((e) => e.type === "tool_result" && e.output?.includes("# Demo Repo"))).toBe(true);
+
+    const secondReq = capturedBodies[1];
+    const toolResultMsg = (secondReq.messages ?? []).find((m: any) => m.role === "tool");
+    expect(toolResultMsg?.content).toContain("# Demo Repo");
+  });
+});

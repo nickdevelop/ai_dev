@@ -1,0 +1,19 @@
+appId: com.devplatform.desktop
+productName: DevPlatform
+directories:
+  output: release
+files:
+  - dist/**/*
+extraResources:
+  - from: ../../dist/bin/platform-${os}-${arch}${ext}
+    to: sidecar/platform${ext}
+  - from: ../web/dist
+    to: web/dist
+linux:
+  target:
+    - AppImage
+    - tar.gz
+  category: Development
+win:
+  target:
+    - zip

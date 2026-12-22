@@ -1,0 +1,147 @@
+/* Built-in font faces: Google Sans Code for Latin text, digits, punctuation and
+   code, Noto Sans SC for Chinese. Both are vendored under src/fonts so the
+   platform never loads a font from the network. */
+@import './fonts/fonts.css';
+@import './shared/styles/sidebar.css';
+@import './shared/styles/entity-editor.css';
+@import './shared/styles/list-page.css';
+@import './shared/styles/entity-chip.css';
+@import './shared/styles/workbench-tabs.css';
+@import './shared/highlight.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Global appearance tokens. The theme palette is projected onto the document
+   root by src/theme/apply.ts; the values here are the light defaults used for
+   the pre-JS first paint and as fallbacks. */
+:root {
+  --color-bg: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+  --color-text: #1f2328;
+  --color-text-muted: #64748b;
+  --color-border: #e3e6eb;
+  --color-border-strong: #d0d5dd;
+  --color-primary: #2563eb;
+  --color-primary-hover: #1d4ed8;
+  --color-primary-soft: #e8effd;
+  --color-on-primary: #ffffff;
+  --color-danger: #b91c1c;
+  --color-danger-border: #fca5a5;
+  --color-danger-soft: #fee2e2;
+  --color-accent: #4a8ad6;
+  --color-accent-soft: #edf3fb;
+  --color-success: #15803d;
+  --color-success-soft: #ecfdf5;
+  --color-success-border: #86efac;
+  --color-warning: #92400e;
+  --color-warning-soft: #fffbeb;
+  --color-warning-border: #fcd34d;
+  --color-info: #0369a1;
+  --color-info-soft: #eff6ff;
+  --color-info-border: #93c5fd;
+  --rail-bg: #1e2330;
+  --rail-text: #aab2c5;
+  --rail-active: #3b4560;
+
+  /* The face is built in, not a setting: Google Sans Code is monospaced and
+     covers Latin text, digits and code, and Chinese falls through to Noto Sans
+     SC. Order is the mechanism — the browser takes the first family that has a
+     glyph for the character. */
+  --font-family: 'Google Sans Code', 'Noto Sans SC', sans-serif;
+  /* --font-mono is the family for code, paths and identifiers. The bundled face
+     is already monospaced, so it leads the stack; the system monospace families
+     stay as a fallback for glyphs the bundled face does not cover. */
+  --font-mono: 'Google Sans Code', 'Noto Sans SC', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-size-base: 14px;
+
+  /* Type scale for the sizes that historically were hard-coded pixels. Each
+     token is the rem equivalent of its medium (14px) size, so the appearance
+     tier scales it through the root font. The smallest steps carry a px floor
+     so the 12px tier does not fall below a legible size. */
+  --text-size-10: max(9.5px, 0.7143rem);
+  --text-size-11: max(10px, 0.7857rem);
+  --text-size-12: max(10.5px, 0.8571rem);
+  --text-size-13: max(11px, 0.9286rem);
+  --text-size-14: 1rem;
+  --text-size-20: 1.4286rem;
+  --text-size-22: 1.5714rem;
+  --text-size-caption: max(9.5px, 0.6875rem);
+  --text-size-meta: max(10px, 0.72rem);
+
+  /* Layout tokens are fixed: the settings center no longer offers a layout
+     scale choice. They keep the former compact preset (4px / 28px / 3px) so the
+     platform stays on the compact, high-information layout. */
+  --space-unit: 4px;
+  --control-height: 28px;
+  --radius: 3px;
+  /* The one horizontal rhythm: page header, list body, scroll canvas and tabs bar
+     all share this left alignment line, so the header never shifts between pages
+     (iron law 1 / 2 in docs/architecture/frontend-ui-system.md §1.3). */
+  --page-pad-x: 24px;
+}
+
+/* The shell owns the viewport: the document itself must never scroll, so each
+   pane manages its own overflow. Without this the body's default margin plus the
+   shell's viewport height produce a page-level scrollbar beside the conversation's
+   own scroller (the double scrollbar). */
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Data terminal base: crisp 1px borders, no resting shadows, flat tone steps */
+*, ::before, ::after {
+  box-sizing: border-box;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tasteful, unobtrusive scrollbars matching the active theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: 9999px;
+  transition: background-color 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted);
+}
+
+/* Firefox scrollbar sizing and color */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}

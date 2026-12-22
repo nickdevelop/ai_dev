@@ -1,0 +1,661 @@
+import { randomUUID } from "node:crypto";
+import { and, asc, desc, eq } from "drizzle-orm";
+import { projects, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
+import { isAcpBackend } from "../../engines/acp/adapters.ts";
+import type { InteractionCoordinator } from "../../engines/acp/elicitation.ts";
+import { runAcpTurn } from "../../engines/acp/engine.ts";
+import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
+import { discoverSkills } from "../../engines/pi/skills.ts";
+import {
+  getBackendCapabilities,
+  type AgentRegistryService,
+  type Capabilities,
+} from "../agents/service.ts";
+import type { UnifiedEventBus } from "../events/bus.ts";
+import type { ProjectService } from "../projects/service.ts";
+
+export interface NormalizedEvent {
+  instanceId: string;
+  sessionId: string;
+  backend: string;
+  sequence: number;
+  timestamp: string;
+  type:
+    | "lifecycle"
+    | "message"
+    | "thinking"
+    | "tool_call"
+    | "tool_result"
+    | "error"
+    | "turn"
+    | "interaction"
+    | "unknown";
+  replayed?: boolean;
+  message?: {
+    role: string;
+    text: string;
+    final: boolean;
+    model?: { id: string; provider: string; variant?: string };
+    usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+  };
+  thinking?: { text: string; final: boolean };
+  toolCall?: { callId: string; name: string; input?: unknown };
+  toolResult?: { callId: string; output?: string; isError: boolean };
+  error?: { code?: string; message: string };
+  turn?: { id: string; phase: "started" | "ended"; outcome?: "completed" | "cancelled" | "failed" };
+  interaction?: {
+    id: string;
+    kind: "permission" | "form";
+    phase: "requested" | "resolved";
+    permission?: { id: string; sessionId: string; action: string; resources: string[]; message?: string };
+    form?: { id: string; sessionId: string; title: string; fields?: unknown };
+  };
+}
+
+export interface AgentSessionDto {
+  id: string;
+  projectId: number;
+  kind: "agent" | "collab";
+  backend: string;
+  instanceId: string;
+  nativeSessionId: string;
+  worktreeId?: number;
+  title?: string;
+  model?: string;
+  source?: string;
+  permissionMode?: string;
+  executionMode?: "build" | "plan";
+  status: "active" | "stopped" | "disconnected";
+  turn: "idle" | "running";
+  capabilities: Capabilities;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ActiveTurnState {
+  turnId: string;
+  abort: AbortController;
+  startedAt: number;
+}
+
+export class CodingSessionService {
+  private activeTurns = new Map<string, ActiveTurnState>();
+  private acpCommandOverride?: (backend: string) => { command: string; args: string[] } | undefined;
+
+  constructor(
+    private appDb: AppDb,
+    private projectSvc: ProjectService,
+    private agentRegistry: AgentRegistryService,
+    private piEngine: PiEngine,
+    private interactions: InteractionCoordinator,
+    private bus: UnifiedEventBus,
+  ) {
+    this.bus.registerSnapshotProvider("sessions", (targetId) => {
+      const active = this.activeTurns.get(targetId);
+      return {
+        sessionId: targetId,
+        turn: active ? { id: active.turnId, phase: "started" } : null,
+        interactions: this.interactions.getSnapshot(targetId),
+        resync: false,
+      };
+    });
+  }
+
+  setAcpCommandOverride(
+    fn: ((backend: string) => { command: string; args: string[] } | undefined) | undefined,
+  ): void {
+    this.acpCommandOverride = fn;
+  }
+
+  private toDto(row: typeof sessions.$inferSelect): AgentSessionDto {
+    const running = this.activeTurns.has(row.id);
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      kind: (row.kind as "agent" | "collab") || "agent",
+      backend: row.backend,
+      instanceId: row.instanceId || `inst_${row.backend}`,
+      nativeSessionId: row.nativeSessionId || row.id,
+      worktreeId: row.worktreeId || undefined,
+      title: row.title || undefined,
+      model: row.model || undefined,
+      source: row.source || undefined,
+      permissionMode: row.permissionMode || "default",
+      executionMode: (row.executionMode as "build" | "plan") || "build",
+      status: (row.status as "active" | "stopped" | "disconnected") || "active",
+      turn: running ? "running" : "idle",
+      capabilities: getBackendCapabilities(row.backend),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  listProjectSessions(
+    projectId: number,
+    opts?: { limit?: number; offset?: number; q?: string; turn?: string },
+  ) {
+    let rows = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.projectId, projectId))
+      .orderBy(desc(sessions.updatedAt))
+      .all();
+
+    if (opts?.q?.trim()) {
+      const q = opts.q.trim().toLowerCase();
+      rows = rows.filter(
+        (r) => r.title.toLowerCase().includes(q) || r.backend.toLowerCase().includes(q),
+      );
+    }
+    let dtos = rows.map((r) => this.toDto(r));
+    if (opts?.turn === "running") dtos = dtos.filter((d) => d.turn === "running");
+    if (opts?.turn === "idle") dtos = dtos.filter((d) => d.turn === "idle");
+
+    const total = dtos.length;
+    const offset = opts?.offset ?? 0;
+    const limit = opts?.limit && opts.limit > 0 ? opts.limit : total;
+    return { sessions: dtos.slice(offset, offset + limit), total };
+  }
+
+  listRecentSessions(limit = 20, includeRunning = true) {
+    const projRows = this.appDb.db.select().from(projects).all();
+    const projMap = new Map(projRows.map((p) => [p.id, p.name]));
+
+    const rows = this.appDb.db
+      .select()
+      .from(sessions)
+      .orderBy(desc(sessions.updatedAt))
+      .all();
+
+    let items = rows.map((r) => ({
+      ...this.toDto(r),
+      projectName: projMap.get(r.projectId) ?? `#${r.projectId}`,
+      pendingInteractions: this.interactions.countPending(r.id),
+    }));
+
+    if (!includeRunning) {
+      items = items.filter((i) => i.turn !== "running");
+    }
+    return { sessions: items.slice(0, limit), total: items.length };
+  }
+
+  getSession(projectId: number, sessionId: string): AgentSessionDto | null {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    return row ? this.toDto(row) : null;
+  }
+
+  createSession(
+    projectId: number,
+    body: {
+      backend: string;
+      worktreeId?: number;
+      title?: string;
+      message?: string;
+      model?: string;
+      executionMode?: "build" | "plan";
+    },
+  ): { session: AgentSessionDto; messageError?: string } {
+    const proj = this.projectSvc.getProject(projectId);
+    if (!proj) throw new Error("not_found");
+
+    const now = new Date().toISOString();
+    const id = `sess_${randomUUID().slice(0, 12)}`;
+    const backend = body.backend || "builtin";
+    const cfg = this.agentRegistry.getConfigRow(backend);
+    const title =
+      body.title?.trim() ||
+      (body.message?.trim() ? body.message.trim().slice(0, 48) : "新会话");
+
+    const row = this.appDb.db
+      .insert(sessions)
+      .values({
+        id,
+        projectId,
+        kind: "agent",
+        backend,
+        instanceId: `inst_${backend}`,
+        nativeSessionId: id,
+        worktreeId: body.worktreeId ?? 0,
+        title,
+        model: body.model ?? "",
+        source: "",
+        permissionMode: cfg.permissionMode || "default",
+        executionMode: body.executionMode || "build",
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+
+    if (body.message?.trim()) {
+      this.startTurn(projectId, id, {
+        text: body.message.trim(),
+        model: body.model,
+        executionMode: body.executionMode,
+      });
+    }
+
+    return { session: this.toDto(row) };
+  }
+
+  private nextSequence(sessionId: string): number {
+    const row = this.appDb.sqlite
+      .query<{ max_seq: number | null }, [string]>(
+        "SELECT MAX(sequence) as max_seq FROM session_events WHERE session_id = ?",
+      )
+      .get(sessionId);
+    return (row?.max_seq ?? 0) + 1;
+  }
+
+  private appendAndPublish(
+    sessionRow: typeof sessions.$inferSelect,
+    partial: Omit<NormalizedEvent, "instanceId" | "sessionId" | "backend" | "sequence" | "timestamp">,
+    persist = true,
+  ): NormalizedEvent {
+    const seq = persist ? this.nextSequence(sessionRow.id) : Date.now();
+    const event: NormalizedEvent = {
+      instanceId: sessionRow.instanceId || `inst_${sessionRow.backend}`,
+      sessionId: sessionRow.id,
+      backend: sessionRow.backend,
+      sequence: seq,
+      timestamp: new Date().toISOString(),
+      ...partial,
+    };
+
+    if (persist) {
+      this.appDb.db
+        .insert(sessionEvents)
+        .values({
+          sessionId: sessionRow.id,
+          sequence: seq,
+          type: event.type,
+          payloadJson: JSON.stringify(event),
+          createdAt: event.timestamp,
+        })
+        .run();
+    }
+
+    this.bus.publish("sessions", sessionRow.id, event.type, event);
+    return event;
+  }
+
+  getHistory(projectId: number, sessionId: string, opts?: { limit?: number }) {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!row) throw new Error("not_found");
+
+    const evRows = this.appDb.db
+      .select()
+      .from(sessionEvents)
+      .where(eq(sessionEvents.sessionId, sessionId))
+      .orderBy(asc(sessionEvents.sequence))
+      .all();
+
+    let events: NormalizedEvent[] = [];
+    for (const r of evRows) {
+      try {
+        const parsed = JSON.parse(r.payloadJson) as NormalizedEvent;
+        events.push({ ...parsed, replayed: true });
+      } catch {
+        // skip corrupted row
+      }
+    }
+
+    let truncated = false;
+    let hasMore = false;
+    if (opts?.limit && opts.limit > 0 && events.length > opts.limit) {
+      events = events.slice(-opts.limit);
+      truncated = true;
+      hasMore = true;
+    }
+
+    return { events, truncated, hasMore };
+  }
+
+  private loadPiHistory(sessionId: string): PiHistoryMessage[] {
+    const evRows = this.appDb.db
+      .select()
+      .from(sessionEvents)
+      .where(eq(sessionEvents.sessionId, sessionId))
+      .orderBy(asc(sessionEvents.sequence))
+      .all();
+
+    const history: PiHistoryMessage[] = [];
+    for (const r of evRows) {
+      if (r.type !== "message") continue;
+      try {
+        const parsed = JSON.parse(r.payloadJson) as NormalizedEvent;
+        if (parsed.message?.final && parsed.message.text) {
+          if (parsed.message.role === "user" || parsed.message.role === "assistant") {
+            history.push({ role: parsed.message.role, text: parsed.message.text });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return history;
+  }
+
+  startTurn(
+    projectId: number,
+    sessionId: string,
+    body: { text: string; model?: string; executionMode?: "build" | "plan" },
+  ): AgentSessionDto {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!row) throw new Error("not_found");
+
+    // Cancel any previous running turn on this session
+    const prev = this.activeTurns.get(sessionId);
+    if (prev) {
+      prev.abort.abort();
+      this.activeTurns.delete(sessionId);
+    }
+
+    const now = new Date().toISOString();
+    const effectiveModel = body.model ?? row.model;
+    const effectiveExecMode = body.executionMode ?? (row.executionMode as "build" | "plan");
+    const updatedRow = this.appDb.db
+      .update(sessions)
+      .set({
+        model: effectiveModel,
+        executionMode: effectiveExecMode,
+        status: "active",
+        updatedAt: now,
+      })
+      .where(eq(sessions.id, sessionId))
+      .returning()
+      .get();
+
+    const turnId = `turn_${randomUUID().slice(0, 10)}`;
+    const abort = new AbortController();
+    this.activeTurns.set(sessionId, { turnId, abort, startedAt: Date.now() });
+
+    const historyBefore = this.loadPiHistory(sessionId);
+
+    // Emit user message + turn started
+    this.appendAndPublish(updatedRow, {
+      type: "message",
+      message: { role: "user", text: body.text, final: true },
+    });
+    this.appendAndPublish(
+      updatedRow,
+      { type: "turn", turn: { id: turnId, phase: "started" } },
+      false,
+    );
+
+    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, updatedRow.worktreeId || undefined);
+
+    // Execute turn asynchronously
+    void this.executeTurnAsync(updatedRow, turnId, cwd, body.text, effectiveModel, historyBefore, abort.signal);
+
+    return this.toDto(updatedRow);
+  }
+
+  private async executeTurnAsync(
+    sessionRow: typeof sessions.$inferSelect,
+    turnId: string,
+    cwd: string,
+    prompt: string,
+    model: string,
+    historyBefore: PiHistoryMessage[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    let outcome: "completed" | "cancelled" | "failed" = "completed";
+    try {
+      if (isAcpBackend(sessionRow.backend)) {
+        const cfg = this.agentRegistry.getConfigRow(sessionRow.backend);
+        const override = this.acpCommandOverride?.(sessionRow.backend);
+        const res = await runAcpTurn({
+          sessionId: sessionRow.id,
+          backend: sessionRow.backend,
+          cwd,
+          prompt,
+          model: model || undefined,
+          permissionMode: cfg.permissionMode || sessionRow.permissionMode,
+          customPath: cfg.path || undefined,
+          commandOverride: override,
+          signal,
+          interactions: this.interactions,
+          onEvent: (ev) => {
+            if (ev.type === "message") {
+              this.appendAndPublish(
+                sessionRow,
+                {
+                  type: "message",
+                  message: { role: "assistant", text: ev.text, final: ev.final },
+                },
+                ev.final,
+              );
+            } else if (ev.type === "thinking") {
+              this.appendAndPublish(
+                sessionRow,
+                { type: "thinking", thinking: { text: ev.text, final: ev.final } },
+                ev.final,
+              );
+            } else if (ev.type === "tool_call") {
+              this.appendAndPublish(sessionRow, {
+                type: "tool_call",
+                toolCall: { callId: ev.callId, name: ev.name, input: ev.input },
+              });
+            } else if (ev.type === "tool_result") {
+              this.appendAndPublish(sessionRow, {
+                type: "tool_result",
+                toolResult: { callId: ev.callId, output: ev.output, isError: ev.isError },
+              });
+            } else if (ev.type === "interaction") {
+              this.appendAndPublish(
+                sessionRow,
+                {
+                  type: "interaction",
+                  interaction: {
+                    id: ev.id,
+                    kind: ev.kind,
+                    phase: ev.phase,
+                    permission: ev.permission,
+                    form: ev.form,
+                  },
+                },
+                false,
+              );
+            } else if (ev.type === "error") {
+              this.appendAndPublish(sessionRow, {
+                type: "error",
+                error: { code: ev.code, message: ev.message },
+              });
+            }
+          },
+        });
+        if (res.nativeSessionId) {
+          this.appDb.db
+            .update(sessions)
+            .set({ nativeSessionId: res.nativeSessionId, updatedAt: new Date().toISOString() })
+            .where(eq(sessions.id, sessionRow.id))
+            .run();
+        }
+      } else {
+        // Builtin Pi SDK engine
+        await this.piEngine.runTurn({
+          mode: "pi-code",
+          sessionId: sessionRow.id,
+          cwd,
+          prompt,
+          modelSelector: model || undefined,
+          history: historyBefore,
+          signal,
+          interactions: this.interactions,
+          onEvent: (ev) => {
+            if (ev.type === "message") {
+              this.appendAndPublish(
+                sessionRow,
+                {
+                  type: "message",
+                  message: {
+                    role: "assistant",
+                    text: ev.text ?? "",
+                    final: Boolean(ev.final),
+                    usage: ev.usage,
+                  },
+                },
+                Boolean(ev.final),
+              );
+            } else if (ev.type === "thinking") {
+              this.appendAndPublish(
+                sessionRow,
+                {
+                  type: "thinking",
+                  thinking: { text: ev.text ?? "", final: Boolean(ev.final) },
+                },
+                Boolean(ev.final),
+              );
+            } else if (ev.type === "tool_call") {
+              this.appendAndPublish(sessionRow, {
+                type: "tool_call",
+                toolCall: { callId: ev.callId ?? "", name: ev.name ?? "", input: ev.input },
+              });
+            } else if (ev.type === "tool_result") {
+              this.appendAndPublish(sessionRow, {
+                type: "tool_result",
+                toolResult: {
+                  callId: ev.callId ?? "",
+                  output: ev.output,
+                  isError: Boolean(ev.isError),
+                },
+              });
+            } else if (ev.type === "interaction" && ev.interaction) {
+              this.appendAndPublish(
+                sessionRow,
+                { type: "interaction", interaction: ev.interaction },
+                false,
+              );
+            }
+          },
+        });
+      }
+    } catch (err) {
+      if (signal.aborted) {
+        outcome = "cancelled";
+      } else {
+        outcome = "failed";
+        this.appendAndPublish(sessionRow, {
+          type: "error",
+          error: {
+            code: "turn_failed",
+            message: err instanceof Error ? err.message : String(err),
+          },
+        });
+      }
+    } finally {
+      const current = this.activeTurns.get(sessionRow.id);
+      if (current?.turnId === turnId) {
+        this.activeTurns.delete(sessionRow.id);
+      }
+      this.appDb.db
+        .update(sessions)
+        .set({ updatedAt: new Date().toISOString() })
+        .where(eq(sessions.id, sessionRow.id))
+        .run();
+      this.appendAndPublish(
+        sessionRow,
+        { type: "turn", turn: { id: turnId, phase: "ended", outcome } },
+        false,
+      );
+    }
+  }
+
+  stopSession(projectId: number, sessionId: string, markStopped = true): AgentSessionDto | null {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!row) return null;
+
+    const active = this.activeTurns.get(sessionId);
+    if (active) {
+      active.abort.abort();
+      this.activeTurns.delete(sessionId);
+    }
+    this.interactions.cancelSession(sessionId);
+
+    const updated = this.appDb.db
+      .update(sessions)
+      .set({
+        status: markStopped ? "stopped" : "active",
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(sessions.id, sessionId))
+      .returning()
+      .get();
+
+    return this.toDto(updated);
+  }
+
+  continueSession(projectId: number, sessionId: string): AgentSessionDto | null {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!row) return null;
+    const updated = this.appDb.db
+      .update(sessions)
+      .set({ status: "active", updatedAt: new Date().toISOString() })
+      .where(eq(sessions.id, sessionId))
+      .returning()
+      .get();
+    return this.toDto(updated);
+  }
+
+  deleteSession(projectId: number, sessionId: string): boolean {
+    this.stopSession(projectId, sessionId, true);
+    const res = this.appDb.db
+      .delete(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .returning().all();
+    return res.length > 0;
+  }
+
+  prewarm(projectId: number, body: { backend: string; worktreeId?: number }) {
+    const root = this.projectSvc.resolveWorkspaceDir(projectId, body.worktreeId);
+    const models = this.agentRegistry.listBackendModels(body.backend).models;
+    const skills = discoverSkills(root, '');
+    return {
+      supported: true,
+      draftId: `draft_${randomUUID().slice(0, 10)}`,
+      models,
+      commands: skills.map((s) => ({
+        name: s.name,
+        description: s.description,
+        category: "prompt" as const,
+      })),
+      defaultModel: models.find((m) => m.enabled)?.id ?? models[0]?.id,
+    };
+  }
+
+  replyPermission(requestId: string, decision: "once" | "always" | "reject", message?: string): boolean {
+    const resolved = this.interactions.replyPermission(requestId, decision, message);
+    return Boolean(resolved);
+  }
+
+  replyForm(
+    formId: string,
+    answer: Record<string, unknown>,
+    action: "accept" | "decline" | "cancel" = "accept",
+  ): boolean {
+    const resolved = this.interactions.replyForm(formId, answer, action);
+    return Boolean(resolved);
+  }
+}

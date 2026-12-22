@@ -1,0 +1,179 @@
+import { Hono } from "hono";
+import { discoverSkills } from "../../engines/pi/skills.ts";
+import { apiError } from "../../infra/http.ts";
+import type { ProjectService } from "../projects/service.ts";
+import type { CodingSessionService } from "./service.ts";
+
+function parseId(raw: string): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function createGlobalSessionsRoutes(svc: CodingSessionService): Hono {
+  const app = new Hono();
+  app.get("/recent", (c) => {
+    const limit = Number(c.req.query("limit")) || 20;
+    const includeRunning = c.req.query("includeRunning") !== "false";
+    return c.json(svc.listRecentSessions(limit, includeRunning));
+  });
+  return app;
+}
+
+export function createProjectSessionsRoutes(
+  svc: CodingSessionService,
+  projectSvc: ProjectService,
+): Hono {
+  const app = new Hono();
+
+  app.get("/:id/sessions", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const limit = Number(c.req.query("limit")) || undefined;
+    const offset = Number(c.req.query("offset")) || 0;
+    const q = c.req.query("q") ?? undefined;
+    const turn = c.req.query("turn") ?? undefined;
+    return c.json(svc.listProjectSessions(projectId, { limit, offset, q, turn }));
+  });
+
+  app.post("/:id/sessions", async (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body?.backend) return apiError(c, 400, "invalid_request", "backend is required");
+    try {
+      const result = svc.createSession(projectId, body);
+      return c.json(result, 201);
+    } catch (err) {
+      return apiError(c, 404, err instanceof Error ? err.message : "not_found");
+    }
+  });
+
+  app.post("/:id/sessions/prewarm", async (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body?.backend) return apiError(c, 400, "invalid_request");
+    try {
+      return c.json(svc.prewarm(projectId, body));
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
+  app.delete("/:id/sessions/prewarm/:draftId", (c) => {
+    return c.json({ ok: true });
+  });
+
+  app.get("/:id/sessions/:sessionId/history", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const sessionId = c.req.param("sessionId");
+    const limit = Number(c.req.query("limit")) || undefined;
+    try {
+      return c.json(svc.getHistory(projectId, sessionId, { limit }));
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
+  app.post("/:id/sessions/:sessionId/history/reload", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const sessionId = c.req.param("sessionId");
+    try {
+      return c.json(svc.getHistory(projectId, sessionId));
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
+  app.post("/:id/sessions/:sessionId/continue", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const session = svc.continueSession(projectId, c.req.param("sessionId"));
+    if (!session) return apiError(c, 404, "not_found");
+    return c.json(session);
+  });
+
+  app.post("/:id/sessions/:sessionId/messages", async (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body || typeof body.text !== "string") {
+      return apiError(c, 400, "invalid_request", "text is required");
+    }
+    try {
+      const session = svc.startTurn(projectId, c.req.param("sessionId"), body);
+      return c.json(session);
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
+  app.post("/:id/sessions/:sessionId/stop", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const session = svc.stopSession(projectId, c.req.param("sessionId"), true);
+    if (!session) return apiError(c, 404, "not_found");
+    return c.json(session);
+  });
+
+  app.post("/:id/sessions/:sessionId/interrupt", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const session = svc.stopSession(projectId, c.req.param("sessionId"), false);
+    if (!session) return apiError(c, 404, "not_found");
+    return c.json(session);
+  });
+
+  app.delete("/:id/sessions/:sessionId", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    svc.deleteSession(projectId, c.req.param("sessionId"));
+    return c.body(null, 204);
+  });
+
+  app.get("/:id/sessions/:sessionId/commands", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    try {
+      const sess = svc.getSession(projectId, c.req.param("sessionId"));
+      const root = projectSvc.resolveWorkspaceDir(projectId, sess?.worktreeId);
+      const skills = discoverSkills(root, '');
+      return c.json({
+        commands: skills.map((s) => ({
+          name: s.name,
+          description: s.description,
+          category: "prompt",
+        })),
+      });
+    } catch {
+      return c.json({ commands: [] });
+    }
+  });
+
+  app.get("/:id/sessions/:sessionId/turns/activity", (c) => {
+    return c.json({ turns: [] });
+  });
+
+  // Interactions: Permission + Form reply
+  app.post("/:id/sessions/:sessionId/permission/:requestId/reply", async (c) => {
+    const requestId = c.req.param("requestId");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body?.decision) return apiError(c, 400, "invalid_request");
+    const ok = svc.replyPermission(requestId, body.decision, body.message);
+    if (!ok) return apiError(c, 410, "permission_expired");
+    return c.body(null, 204);
+  });
+
+  app.post("/:id/sessions/:sessionId/form/:formId/reply", async (c) => {
+    const formId = c.req.param("formId");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body) return apiError(c, 400, "invalid_request");
+    const ok = svc.replyForm(formId, body.answer ?? {}, body.action ?? "accept");
+    if (!ok) return apiError(c, 410, "form_expired");
+    return c.body(null, 204);
+  });
+
+  return app;
+}

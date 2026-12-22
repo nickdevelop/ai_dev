@@ -1,0 +1,16 @@
+{
+  "name": "@dev-platform/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dev-platform/shared": "workspace:*",
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-mcp": "1.11.0",
+    "@agentclientprotocol/sdk": "2.15.0",
+    "drizzle-orm": "0.45.4",
+    "hono": "5.0.4",
+    "zod": "3.25.76"
+  }
+}

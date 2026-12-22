@@ -1,0 +1,340 @@
+/* 组织中心（及后续模块）新增/编辑弹窗共用的表单骨架样式。
+ *
+ * 这些类被弹窗组件的**插槽内容**使用，插槽内容在调用方作用域里编译，
+ * 组件的 scoped 样式够不着，所以只能像 `sidebar.css` 一样作为共享样式表引入。
+ * 规范出处：docs/architecture/frontend-ui-system.md §五「新增/编辑承载」与
+ * §六；这里只放平台自己的排版原语，任何 `.el-*` / `--el-*` 都不允许出现。
+ */
+
+/* 弹窗头部：标题 + 一句话说明 + 记录号芯片。 */
+.entity-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.entity-dialog-title {
+  margin: 0;
+  font-size: var(--text-size-14);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entity-dialog-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entity-id-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+  font-size: var(--text-size-10);
+  line-height: 1;
+  color: var(--color-text-muted);
+  flex: none;
+}
+
+/* 底栏：右侧取消 / 保存。 */
+.entity-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+/* 只排布，不调间距：按钮之间的距离交给库（相邻按钮 `margin-left: 12px`），
+   在这里加 gap 只会与它相加，把一对动作拉开成两个模块。 */
+.entity-dialog-actions {
+  display: flex;
+  align-items: center;
+}
+
+.entity-shortcut-hint {
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+}
+
+/* 分区：标题 + 可选右侧控件，分区之间用 hairline 分隔。 */
+.entity-form-section + .entity-form-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+}
+
+.entity-section-head {
+  margin-bottom: 10px;
+}
+
+.entity-section-head-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.entity-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-size-12);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.entity-section-num {
+  font-size: var(--text-size-10);
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+}
+
+.entity-section-desc {
+  margin: 2px 0 0;
+  font-size: var(--text-size-11);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.entity-field-hint {
+  margin: 2px 0 0;
+  font-size: var(--text-size-11);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+/* 选项右侧的次级说明（下拉项里的服务名、提示词描述等）。
+   两种形态：单行下拉贴在右侧（float），两行下拉作第二行（见下方 popper 段）。 */
+.entity-option-sub {
+  float: right;
+  margin-left: 16px;
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+}
+
+/* 两行下拉项（el-select 挂 popper-class="entity-option-popper" 认领，排布与迁移前的
+   自绘下拉一致）：主标题一行、次级说明一行，各自单行省略。
+ * 选项本体的高度、flex 排布与选中态在 theme/element-tokens.css（那里才是唯一能碰
+ * 库内部选择器的覆盖点），这里只管 slot 内容怎么折成两行。 */
+.entity-option-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.entity-option-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entity-option-popper .entity-option-sub {
+  float: none;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 1px;
+  margin-left: 0;
+}
+
+/* 下拉项里的搜索命中高亮。
+ * 为什么不写在业务组件里：el-select 的浮层 Teleport 到 body，组件的 scoped
+ * 样式选择器够不到 popper 里的节点（`:deep()` 也追不上没有 scope 属性的祖先），
+ * 所以与 `.entity-option-sub` 一样落在这张全局表里（同 docs/architecture/frontend-ui-system.md §五）。
+ * 内容侧的安全前提在 shared/textHighlight.ts：先转义再插 span。 */
+.entity-option-hit {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-weight: 600;
+  border-radius: 2px;
+}
+
+/* 选项里的次级说明被高亮包在同一行时，高亮块不能抢过主标题的对比度。 */
+.entity-option-sub .entity-option-hit {
+  font-weight: 500;
+}
+
+/* 下拉项里的分类 chip（提示词的 角色 / 流程）：贴在两行文本的右缘垂直居中，盒子
+   尺寸由 token 层的 chip 一档统一负责（不得超过正文），这里只管位置。 */
+.entity-option-tag {
+  flex: none;
+}
+
+/* 提示词正文预览：可折叠展开，消除双层滚动。 */
+.entity-prompt-preview-box {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.entity-prompt-preview-text {
+  margin: 0;
+  font-size: var(--text-size-12);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--color-text);
+}
+
+.entity-prompt-preview-text.is-collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.entity-prompt-preview {
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+  font-size: var(--text-size-12);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--color-text);
+}
+
+/* el-input 的 textarea 继承字面与字号，故只需给控件根节点设值。 */
+.entity-mono-input {
+  font-family: var(--font-mono);
+  font-size: var(--text-size-12);
+  line-height: 1.6;
+}
+
+/* 控件里的路径前后缀（el-input 的 #prefix / #suffix 槽）：等宽、不折行，
+   与输入正文同一字面，才能一眼看出「这段不是让用户打的」。 */
+.path-affix {
+  font-family: var(--font-mono);
+  font-size: var(--text-size-12);
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+/* 开关行：说明在左、开关在右。 */
+.entity-switch-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.entity-switch-title {
+  font-size: var(--text-size-12);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.entity-switch-desc {
+  font-size: var(--text-size-11);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+/* 紧凑开关列表：无灰底大卡片，细线分隔。 */
+.entity-switch-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.entity-switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.entity-switch-item:last-child {
+  border-bottom: none;
+}
+
+.entity-switch-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.entity-switch-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* 标识色点（助手与员工共用）。 */
+.entity-swatches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  height: var(--control-height);
+}
+
+.entity-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--color-border-strong);
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+  cursor: pointer;
+  transition: outline-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.entity-swatch.is-picked {
+  outline-color: var(--color-text);
+}
+
+/* 表单里的紧凑栅格：两列为主，窄屏折成一列。 */
+.entity-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+
+.entity-col-span-2 {
+  grid-column: span 2;
+}
+
+.entity-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 20px;
+}
+
+@media (max-width: 900px) {
+  .entity-grid-2,
+  .entity-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entity-col-span-2 {
+    grid-column: span 1;
+  }
+}
