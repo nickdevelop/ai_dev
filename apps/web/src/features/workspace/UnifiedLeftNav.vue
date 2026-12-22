@@ -310,7 +310,7 @@ async function handleLogoutClick() {
         class="nav-item"
         :class="{ active: isOrgActive }"
         data-test="nav-org"
-        @click="navigateTo('prompts')"
+        @click="navigateTo('org-prompts')"
       >
         <el-icon class="nav-icon"><User /></el-icon>
         <span class="nav-label">组织与团队</span>

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { whichBinary } from "../../infra/runtime.ts";
 import { and, eq } from "drizzle-orm";
 import {
   getAppConfig,
@@ -302,7 +303,7 @@ export class McpService {
     if (!input.command?.trim()) {
       throw new Error("stdio MCP Server command is required");
     }
-    const bin = Bun.which(input.command.trim());
+    const bin = whichBinary(input.command.trim());
     if (!bin && !input.command.includes("/") && !input.command.includes("\\")) {
       throw new Error(`未找到命令: ${input.command}`);
     }

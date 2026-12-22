@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { getAppConfig, setAppConfig, type AppDb } from "../../db/index.ts";
+import { hashPassword, verifyPassword } from "../../infra/runtime.ts";
 
 const PASSWORD_HASH_KEY = "auth.password_hash";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -42,7 +43,7 @@ export class AuthService {
     if (!password || password.length < 4) {
       throw new Error("password_too_short");
     }
-    const hash = await Bun.password.hash(password, { algorithm: "argon2id" });
+    const hash = await hashPassword(password);
     setAppConfig(this.appDb, PASSWORD_HASH_KEY, hash);
     return this.createSession();
   }
@@ -59,14 +60,14 @@ export class AuthService {
       }
       // Also allow stored hash if user previously set one
       const stored = this.getStoredHash();
-      if (stored && (await Bun.password.verify(password, stored))) {
+      if (stored && (await verifyPassword(password, stored))) {
         return this.createSession();
       }
       return null;
     }
     const stored = this.getStoredHash();
     if (!stored) return null;
-    const ok = await Bun.password.verify(password, stored);
+    const ok = await verifyPassword(password, stored);
     if (!ok) return null;
     return this.createSession();
   }

@@ -9,6 +9,8 @@ import SessionChatPanel from './features/chat/SessionChatPanel.vue'
 import ChatPanel from './features/chat/pure/ChatPanel.vue'
 import McpSettingsView from './features/mcp/McpSettingsView.vue'
 import McpView from './features/mcp/McpView.vue'
+import OrganizationView from './features/organization/OrganizationView.vue'
+import AssistantListView from './features/organization/assistants/AssistantListView.vue'
 import OrgPromptsView from './features/prompts/OrgPromptsView.vue'
 import StandaloneQuickAssistantView from './features/chat/quick/StandaloneQuickAssistantView.vue'
 
@@ -39,13 +41,28 @@ export function createAppRouter() {
             props: (route) => ({ chatId: Number(route.params.chatId) }),
           },
           {
-            path: 'prompts',
-            name: 'prompts',
-            component: OrgPromptsView,
-            meta: { prompts: true, fullHeight: true },
+            path: 'org',
+            component: OrganizationView,
+            meta: { org: true, fullHeight: true },
+            children: [
+              { path: '', name: 'org', redirect: { name: 'org-prompts' } },
+              {
+                path: 'prompts',
+                name: 'org-prompts',
+                component: OrgPromptsView,
+                meta: { org: true, prompts: true, fullHeight: true },
+              },
+              {
+                path: 'assistants',
+                name: 'org-assistants',
+                component: AssistantListView,
+                meta: { org: true, assistants: true, fullHeight: true },
+              },
+            ],
           },
-          { path: 'prompts/:promptId', redirect: { name: 'prompts' } },
-          { path: 'org/prompts', name: 'org-prompts', redirect: { name: 'prompts' } },
+          { path: 'prompts', name: 'prompts', redirect: { name: 'org-prompts' } },
+          { path: 'prompts/:promptId', redirect: { name: 'org-prompts' } },
+          { path: 'assistants', name: 'assistants', redirect: { name: 'org-assistants' } },
           {
             path: 'models',
             component: EmptyWorkspace,
@@ -86,7 +103,7 @@ export function createAppRouter() {
             children: [
               { path: '', redirect: { name: 'settings-appearance' } },
               { path: 'appearance', name: 'settings-appearance', component: EmptyWorkspace },
-              { path: 'prompts', name: 'settings-prompts', redirect: { name: 'prompts' } },
+              { path: 'prompts', name: 'settings-prompts', redirect: { name: 'org-prompts' } },
               { path: 'models', name: 'settings-models', redirect: { name: 'models' } },
               { path: 'agents', redirect: { name: 'agents' } },
               { path: 'connections', name: 'settings-connections', component: EmptyWorkspace },

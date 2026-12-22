@@ -2,13 +2,17 @@ appId: com.devplatform.desktop
 productName: DevPlatform
 directories:
   output: release
+  buildResources: build
 files:
   - dist/**/*
+  - "!dist/server.mjs"
+  - package.json
 extraResources:
-  - from: ../../dist/bin/platform-${os}-${arch}${ext}
-    to: sidecar/platform${ext}
+  - from: dist/server.mjs
+    to: server/server.mjs
   - from: ../web/dist
     to: web/dist
+npmRebuild: false
 linux:
   target:
     - AppImage
@@ -16,4 +20,10 @@ linux:
   category: Development
 win:
   target:
+    - nsis
     - zip
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.developer-tools

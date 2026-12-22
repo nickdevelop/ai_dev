@@ -105,6 +105,8 @@ if (!process.argv.includes("--skip-web") && existsSync("apps/web/package.json"))
 if (!process.argv.includes("--skip-desktop") && existsSync("apps/desktop/tsconfig.json")) {
   console.log("[build] Compiling apps/desktop -> apps/desktop/dist");
   await runStep([join(process.cwd(), "node_modules/.bin/tsc"), "-p", "apps/desktop/tsconfig.json"]);
+  console.log("[build] Bundling slim desktop backend -> apps/desktop/dist/server.mjs");
+  await runStep([process.execPath, "run", "scripts/build-desktop-server.ts"]);
 }
 
 // Step 4: Cross-compile apps/server single-file binaries

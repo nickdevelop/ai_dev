@@ -6,3 +6,4 @@ release/
 *.db-shm
 .master.key
 .DS_Store
+deploy.sh

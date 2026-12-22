@@ -38,15 +38,15 @@ export function createChatRoutes(svc: PureChatService, piEngine: PiEngine): Hono
     if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
       return apiError(c, 400, "invalid_request", "messages array is required");
     }
-    const messages = body.messages as Array<{ role: "user" | "assistant"; text: string }>;
-    const lastMsg = messages[messages.length - 1];
-    const history = messages.slice(0, -1);
 
-    const groups = svc.listGroups();
-    const grp = groups.find((g) => g.id === Number(body.groupId));
-    const systemPrompt = [grp?.systemPrompt ?? "", typeof body.context === "string" ? body.context : ""]
-      .filter(Boolean)
-      .join("\n\n");
+    const prepared = svc.prepareEphemeralRequest({
+      groupId: typeof body.groupId === "number" ? body.groupId : Number(body.groupId) || 0,
+      messages: body.messages,
+      context: typeof body.context === "string" ? body.context : undefined,
+    });
+    if (!prepared.ok) {
+      return apiError(c, prepared.status as 400 | 403, prepared.code, prepared.detail);
+    }
 
     const encoder = new TextEncoder();
     const abort = new AbortController();
@@ -57,10 +57,10 @@ export function createChatRoutes(svc: PureChatService, piEngine: PiEngine): Hono
           await piEngine.runTurn({
             mode: "pi-chat",
             sessionId: `ephemeral_${Date.now()}`,
-            prompt: lastMsg.text,
-            modelSelector: grp?.defaultModelId,
-            systemPrompt: systemPrompt || undefined,
-            history,
+            prompt: prepared.prompt,
+            modelSelector: prepared.modelSelector,
+            systemPrompt: prepared.systemPrompt,
+            history: prepared.history,
             signal: abort.signal,
             onEvent: (ev) => {
               if (ev.type === "message" && !ev.final && ev.text) {
@@ -187,7 +187,13 @@ export function createChatGroupRoutes(svc: PureChatService): Hono {
   app.delete("/:id", (c) => {
     const id = parseId(c.req.param("id"));
     if (!id) return apiError(c, 400, "invalid_id");
-    svc.deleteGroup(id);
+    const res = svc.deleteGroup(id);
+    if (res.locked) {
+      return apiError(c, 409, "group_locked", "内置系统助手不可删除");
+    }
+    if (!res.deleted) {
+      return apiError(c, 404, "not_found");
+    }
     return c.body(null, 204);
   });
 

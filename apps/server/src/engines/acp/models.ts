@@ -1,6 +1,7 @@
 import { ClientApp, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { tmpdir } from "node:os";
 import { killProcessTree } from "../../infra/process-tree.ts";
+import { spawnCompat } from "../../infra/runtime.ts";
 import {
   ensureAgyWorkspaceTrusted,
   resolveAcpCommand,
@@ -161,7 +162,7 @@ export async function probeAcpModels(
     args = resolved.args;
   }
 
-  const proc = Bun.spawn([command, ...args], {
+  const proc = spawnCompat([command, ...args], {
     cwd,
     stdin: "pipe",
     stdout: "pipe",

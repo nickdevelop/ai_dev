@@ -1,7 +1,9 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createApp } from "./app.ts";
+import { getRuntimeName, getRuntimeVersion, serveApp } from "./infra/runtime.ts";
 
 function parseArgs(argv: string[]) {
   const out: Record<string, string | boolean> = {};
@@ -24,7 +26,7 @@ function resolveWebDistDir(explicit?: string): string | undefined {
     join(dirname(process.execPath), "web", "dist"),
     join(process.cwd(), "web", "dist"),
     join(process.cwd(), "apps", "web", "dist"),
-    resolve(import.meta.dir, "..", "..", "web", "dist"),
+    resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist"),
   ].filter((x): x is string => Boolean(x && x.trim()));
 
   for (const dir of candidates) {
@@ -59,8 +61,8 @@ async function runSelfTest() {
     console.log(
       JSON.stringify({
         ok: true,
-        runtime: "bun",
-        bunVersion: Bun.version,
+        runtime: getRuntimeName(),
+        runtimeVersion: getRuntimeVersion(),
         wal: true,
         backends: backends.map((b) => b.backend),
       }),
@@ -95,11 +97,10 @@ const runtime = createApp({
   adminPassword: process.env.ADMIN_PASSWORD,
 });
 
-const server = Bun.serve({
+const server = await serveApp(runtime.app.fetch, {
   hostname: host,
   port,
   idleTimeout: 255,
-  fetch: runtime.app.fetch,
 });
 
 console.log(`dev_platform server listening on http://${server.hostname}:${server.port}`);

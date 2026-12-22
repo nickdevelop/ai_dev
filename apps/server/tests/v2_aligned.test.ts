@@ -541,4 +541,113 @@ rl.on("line", (line) => {
     const toolResultMsg = (secondReq.messages ?? []).find((m: any) => m.role === "tool");
     expect(toolResultMsg?.content).toContain("# Demo Repo");
   });
+
+  test("7. Built-in prompt-polish assistant, settings sync, reset-prompt & ephemeral stream", async () => {
+    // 1. Built-in prompt-polish assistant is seeded automatically
+    const listRes = await authedReq("/api/chat-groups");
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { groups: Array<{ id: number; name: string; systemKey?: string; defaultModelId?: number; systemPrompt?: string }> };
+    const polishGroup = listJson.groups.find((g) => g.systemKey === "prompt-polish");
+    expect(polishGroup).toBeDefined();
+    expect(polishGroup!.name).toBe("提示词润色助手");
+    expect(polishGroup!.systemPrompt).toContain("<raw_prompt>");
+
+    // 2. Built-in assistant cannot be deleted (409 group_locked)
+    const delBuiltIn = await authedReq(`/api/chat-groups/${polishGroup!.id}`, { method: "DELETE" });
+    expect(delBuiltIn.status).toBe(409);
+
+    // 3. Find created model from test 2
+    const modelsRes = await authedReq("/api/model-services");
+    const modelsJson = (await modelsRes.json()) as { services: Array<{ models: Array<{ id: number }> }> };
+    const modelId = modelsJson.services[0]?.models[0]?.id;
+    expect(modelId).toBeGreaterThan(0);
+
+    // 4. Disabled prompt-polish rejects ephemeral stream with groupId=0
+    const disabledStream = await authedReq("/api/chats/ephemeral/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupId: 0, messages: [{ role: "user", text: "帮我优化这段提示词" }] }),
+    });
+    expect(disabledStream.status).toBe(403);
+
+    // 5. PUT /api/settings/prompt-polish syncs defaultModelId to built-in assistant
+    const putSettings = await authedReq("/api/settings/prompt-polish", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, modelId }),
+    });
+    expect(putSettings.status).toBe(200);
+    const putJson = (await putSettings.json()) as { enabled: boolean; modelId: number };
+    expect(putJson.enabled).toBe(true);
+    expect(putJson.modelId).toBe(modelId);
+
+    const listAfterSync = await authedReq("/api/chat-groups");
+    const syncedGroup = ((await listAfterSync.json()) as { groups: Array<{ id: number; systemKey?: string; defaultModelId?: number }> }).groups.find(
+      (g) => g.systemKey === "prompt-polish",
+    );
+    expect(syncedGroup?.defaultModelId).toBe(modelId);
+
+    // 6. Edit systemPrompt and reset back to default via reset-prompt
+    const editRes = await authedReq(`/api/chat-groups/${polishGroup!.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "提示词润色助手",
+        defaultModelId: modelId,
+        systemPrompt: "CUSTOM_POLISH_PROMPT",
+      }),
+    });
+    expect(editRes.status).toBe(200);
+    const edited = (await editRes.json()) as { systemPrompt?: string };
+    expect(edited.systemPrompt).toBe("CUSTOM_POLISH_PROMPT");
+
+    const resetRes = await authedReq(`/api/chat-groups/${polishGroup!.id}/reset-prompt`, {
+      method: "POST",
+    });
+    expect(resetRes.status).toBe(200);
+    const resetGroup = (await resetRes.json()) as { systemPrompt?: string };
+    expect(resetGroup.systemPrompt).toContain("指令优化助手");
+
+    // 7. Ephemeral stream with groupId=0 (Prompt Polish) streams SSE delta & done
+    const polishStream = await authedReq("/api/chats/ephemeral/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        groupId: 0,
+        messages: [{ role: "user", text: "写个快排" }],
+        context: "当前正在开发 TypeScript 项目",
+      }),
+    });
+    expect(polishStream.status).toBe(200);
+    const sseText = await polishStream.text();
+    expect(sseText).toContain('"text":"PI_OK_RESPONSE"');
+    expect(sseText).toContain('"done":true');
+
+    // 8. Custom assistant linked to a promptId resolves prompt content & can be deleted
+    const promptRes = await authedReq("/api/prompts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "代码评审专家", type: "role", content: "You are a strict code reviewer." }),
+    });
+    expect(promptRes.status).toBe(201);
+    const createdPrompt = (await promptRes.json()) as { id: number };
+
+    const createCustom = await authedReq("/api/chat-groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "评审助手",
+        defaultModelId: modelId,
+        promptId: createdPrompt.id,
+        showInFloat: true,
+      }),
+    });
+    expect(createCustom.status).toBe(201);
+    const customGroup = (await createCustom.json()) as { id: number; systemPrompt?: string; showInFloat?: boolean };
+    expect(customGroup.systemPrompt).toBe("You are a strict code reviewer.");
+    expect(customGroup.showInFloat).toBe(true);
+
+    const delCustom = await authedReq(`/api/chat-groups/${customGroup.id}`, { method: "DELETE" });
+    expect(delCustom.status).toBe(204);
+  });
 });

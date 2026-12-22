@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { spawnCompat, whichBinary } from "../../infra/runtime.ts";
 
 export type AcpBackendId = "opencode" | "agy";
 
@@ -49,7 +50,7 @@ export function resolveAcpCommand(
   if (trimmed) {
     return { command: trimmed, args: [...spec.acpArgs], pathSource: "manual" };
   }
-  const found = Bun.which(spec.defaultCommand);
+  const found = whichBinary(spec.defaultCommand);
   if (found) {
     return { command: found, args: [...spec.acpArgs], pathSource: "auto" };
   }
@@ -125,7 +126,7 @@ export async function detectAcpBinary(
   }
 
   try {
-    const proc = Bun.spawn([resolved.command, "--version"], {
+    const proc = spawnCompat([resolved.command, "--version"], {
       stdout: "pipe",
       stderr: "pipe",
     });

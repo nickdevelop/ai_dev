@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { discoverSkills } from "../../engines/pi/skills.ts";
 import { resolveSafeProjectPath } from "../../infra/fs-guard.ts";
 import { apiError } from "../../infra/http.ts";
+import { fileResponse } from "../../infra/runtime.ts";
 import type { ProjectService } from "./service.ts";
 
 function parseId(raw: string): number | null {
@@ -188,7 +189,7 @@ export function createProjectRoutes(svc: ProjectService): Hono {
       const root = svc.resolveWorkspaceDir(id, parseWorktreeId(c.req.query("worktreeId")));
       const full = resolveSafeProjectPath(root, path);
       if (!existsSync(full) || statSync(full).isDirectory()) return apiError(c, 404, "file_not_found");
-      return new Response(Bun.file(full));
+      return fileResponse(full);
     } catch {
       return apiError(c, 404, "file_not_found");
     }
@@ -203,10 +204,8 @@ export function createProjectRoutes(svc: ProjectService): Hono {
       const root = svc.resolveWorkspaceDir(id, parseWorktreeId(c.req.query("worktreeId")));
       const full = resolveSafeProjectPath(root, path);
       if (!existsSync(full) || statSync(full).isDirectory()) return apiError(c, 404, "file_not_found");
-      return new Response(Bun.file(full), {
-        headers: {
-          "Content-Disposition": `attachment; filename="${encodeURIComponent(basename(full))}"`,
-        },
+      return fileResponse(full, undefined, {
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(basename(full))}"`,
       });
     } catch {
       return apiError(c, 404, "file_not_found");
@@ -274,7 +273,7 @@ export function createProjectRoutes(svc: ProjectService): Hono {
       const root = svc.resolveWorkspaceDir(id, verified.worktreeId || undefined);
       const full = resolveSafeProjectPath(root, rawRel);
       if (!existsSync(full) || statSync(full).isDirectory()) return apiError(c, 404, "file_not_found");
-      return new Response(Bun.file(full));
+      return fileResponse(full);
     } catch {
       return apiError(c, 404, "file_not_found");
     }

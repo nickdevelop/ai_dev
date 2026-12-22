@@ -4,6 +4,7 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createAppDb, type AppDb } from "./db/index.ts";
+import { fileResponse, getRuntimeName, getRuntimeVersion } from "./infra/runtime.ts";
 import { InteractionCoordinator } from "./engines/acp/elicitation.ts";
 import { PiEngine } from "./engines/pi/engine.ts";
 import { SecretCipher } from "./infra/crypto.ts";
@@ -93,8 +94,8 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   app.get("/api/health", (c) => {
     return c.json({
       status: "ok",
-      runtime: "bun",
-      bunVersion: Bun.version,
+      runtime: getRuntimeName(),
+      bunVersion: getRuntimeVersion(),
       timestamp: new Date().toISOString(),
     });
   });
@@ -106,7 +107,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   app.route("/api/events", createEventBusRoutes(bus));
   app.route("/api/model-services", createModelServiceRoutes(models));
   app.route("/api/models", createModelRoutes(models));
-  app.route("/api/settings", createSettingsRoutes(appDb));
+  app.route("/api/settings", createSettingsRoutes(appDb, chats));
   app.route("/api/agents", createAgentsRoutes(agents));
   app.route("/api/agent-backends", createAgentBackendsRoutes(agents));
   app.route("/api/fs", createFsRoutes(projects));
@@ -134,11 +135,9 @@ export function createApp(options: CreateAppOptions): AppRuntime {
         existsSync(candidate) &&
         !statSync(candidate).isDirectory()
       ) {
-        return new Response(Bun.file(candidate));
+        return fileResponse(candidate);
       }
-      return new Response(Bun.file(join(distRoot, "index.html")), {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
-      });
+      return fileResponse(join(distRoot, "index.html"), "text/html; charset=utf-8");
     });
   } else {
     app.get("/", (c) => {

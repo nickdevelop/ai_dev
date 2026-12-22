@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveSafeProjectPath } from "../../infra/fs-guard";
 import { killProcessTree } from "../../infra/process-tree";
+import { spawnCompat } from "../../infra/runtime.ts";
 
 export interface CodingToolsContext {
   projectRoot: string;
@@ -239,7 +240,7 @@ export function createCodingTools(ctx: CodingToolsContext): PiCodingTool[] {
           ? ["cmd.exe", "/d", "/s", "/c", params.command]
           : ["bash", "-c", params.command];
 
-      const proc = Bun.spawn(shellCmd, {
+      const proc = spawnCompat(shellCmd, {
         cwd: ctx.projectRoot,
         stdout: "pipe",
         stderr: "pipe",

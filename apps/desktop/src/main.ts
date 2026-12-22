@@ -9,6 +9,9 @@ let currentUrl = "";
 
 const isPackaged = app.isPackaged;
 const resourcesDir = isPackaged ? process.resourcesPath : join(__dirname, "../../../dist/bin");
+const serverBundlePath = isPackaged
+  ? join(process.resourcesPath, "server/server.mjs")
+  : join(__dirname, "server.mjs");
 const webDistDir = isPackaged
   ? join(process.resourcesPath, "web/dist")
   : join(__dirname, "../../web/dist");
@@ -17,6 +20,7 @@ const localService = new LocalServiceManager({
   resourcesDir,
   dataDir: join(app.getPath("userData"), "data"),
   webDistDir,
+  serverBundlePath,
   devBinaryPath: join(__dirname, "../../../dist/bin", resolveSidecarBinaryName()),
 });
 
@@ -83,7 +87,7 @@ function setupTray() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "显示窗口", click: () => mainWindow?.show() },
-        { label: "切换回本地 Sidecar", click: () => void openConnection(null) },
+        { label: "切换回本地服务", click: () => void openConnection(null) },
         { type: "separator" },
         { label: "退出", click: () => app.quit() },
       ])

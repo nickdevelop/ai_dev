@@ -12,6 +12,7 @@ import {
   type AppDb,
 } from "../../db/index.ts";
 import { apiError } from "../../infra/http.ts";
+import type { PureChatService } from "../chat/service.ts";
 
 const DEFAULT_APPEARANCE = {
   theme: "light",
@@ -66,7 +67,7 @@ const DEFAULT_ENGINES = {
   },
 };
 
-export function createSettingsRoutes(appDb: AppDb): Hono {
+export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hono {
   const app = new Hono();
   const agentsMdPath = join(appDb.dataDir, "AGENTS.md");
 
@@ -96,9 +97,14 @@ export function createSettingsRoutes(appDb: AppDb): Hono {
     return c.json(next);
   });
 
-  // Prompt polish
+  // Prompt polish (synced with built-in prompt-polish AI assistant defaultModelId)
   app.get("/prompt-polish", (c) => {
-    return c.json(getAppConfig(appDb, "settings.prompt_polish", DEFAULT_PROMPT_POLISH));
+    const stored = getAppConfig(appDb, "settings.prompt_polish", DEFAULT_PROMPT_POLISH);
+    const groupModelId = chats ? chats.getPromptPolishModelId() : 0;
+    return c.json({
+      enabled: Boolean(stored.enabled),
+      modelId: groupModelId || Number(stored.modelId) || 0,
+    });
   });
 
   app.put("/prompt-polish", async (c) => {
@@ -109,6 +115,9 @@ export function createSettingsRoutes(appDb: AppDb): Hono {
       modelId: Number(body.modelId) || 0,
     };
     setAppConfig(appDb, "settings.prompt_polish", next);
+    if (chats) {
+      chats.setPromptPolishModelId(next.modelId);
+    }
     return c.json(next);
   });
 

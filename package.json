@@ -12,6 +12,11 @@
     "typecheck": "tsc --noEmit -p apps/server/tsconfig.json",
     "build": "bun run scripts/build.ts --target=current",
     "build:all": "bun run scripts/build.ts --target=all",
+    "desktop:pack": "bun run --cwd apps/desktop pack",
+    "desktop:dist": "bun run --cwd apps/desktop dist",
+    "desktop:dist:linux": "bun run --cwd apps/desktop dist:linux",
+    "desktop:dist:win": "bun run --cwd apps/desktop dist:win",
+    "desktop:dist:mac": "bun run --cwd apps/desktop dist:mac",
     "self-test": "bun run apps/server/src/index.ts --self-test"
   },
   "devDependencies": {

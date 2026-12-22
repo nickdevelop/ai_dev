@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { spawnCompat } from "../../infra/runtime.ts";
 import {
   existsSync,
   lstatSync,
@@ -62,7 +63,7 @@ const IGNORED_DIRS = new Set([
 
 async function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
-    const proc = Bun.spawn(["git", ...args], {
+    const proc = spawnCompat(["git", ...args], {
       cwd,
       stdout: "pipe",
       stderr: "pipe",
