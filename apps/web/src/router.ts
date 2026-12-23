@@ -12,6 +12,7 @@ import McpView from './features/mcp/McpView.vue'
 import OrganizationView from './features/organization/OrganizationView.vue'
 import AssistantListView from './features/organization/assistants/AssistantListView.vue'
 import EmployeeListView from './features/organization/employees/EmployeeListView.vue'
+import TeamListView from './features/organization/teams/TeamListView.vue'
 import ChannelListView from './features/organization/channels/ChannelListView.vue'
 import MemoryListView from './features/organization/memories/MemoryListView.vue'
 import OrgPromptsView from './features/prompts/OrgPromptsView.vue'
@@ -100,6 +101,20 @@ export function createAppRouter() {
                 redirect: (route) => ({ name: 'org-employees', query: { edit: route.params.employeeId } }),
               },
               {
+                path: 'teams',
+                name: 'org-teams',
+                component: TeamListView,
+                meta: { org: true, teams: true, fullHeight: true },
+              },
+              {
+                path: 'teams/new',
+                redirect: { name: 'org-teams', query: { action: 'new' } },
+              },
+              {
+                path: 'teams/:teamId',
+                redirect: (route) => ({ name: 'org-teams', query: { edit: route.params.teamId } }),
+              },
+              {
                 path: 'channels',
                 name: 'org-channels',
                 component: ChannelListView,
@@ -118,6 +133,12 @@ export function createAppRouter() {
           { path: 'prompts', name: 'prompts', redirect: { name: 'org-prompts' } },
           { path: 'prompts/:promptId', redirect: { name: 'org-prompts' } },
           { path: 'assistants', name: 'assistants', redirect: { name: 'org-assistants' } },
+          { path: 'groups', redirect: { name: 'org-teams' } },
+          { path: 'groups/new', redirect: { name: 'org-teams', query: { action: 'new' } } },
+          {
+            path: 'groups/:groupId',
+            redirect: (route) => ({ name: 'org-teams', query: { edit: route.params.groupId } }),
+          },
           {
             path: 'tasks',
             name: 'tasks',

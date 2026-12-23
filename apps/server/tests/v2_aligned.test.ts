@@ -857,4 +857,219 @@ rl.on("line", (line) => {
     expect(delCustom.status).toBe(204);
   });
 
+  test("8. AI Teams (groups) CRUD + collaborative task flow orchestration end-to-end", async () => {
+    // 1. Mock 2-step OpenAI-compatible orchestrator SSE server
+    let orchStep = 0;
+    const mockOrchServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        if (!u.pathname.endsWith("/chat/completions")) {
+          return new Response("Not Found", { status: 404 });
+        }
+        orchStep += 1;
+        const sse =
+          orchStep === 1
+            ? [
+                `data: ${JSON.stringify({ choices: [{ delta: { content: "我来指派开发工程师执行。" } }] })}\n\n`,
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: "call_orch_1",
+                            function: {
+                              name: "flow_dispatch_role",
+                              arguments: JSON.stringify({
+                                role_name: "开发工程师",
+                                instruction: "请输出完成信号",
+                              }),
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                })}\n\n`,
+                "data: [DONE]\n\n",
+              ]
+            : [
+                `data: ${JSON.stringify({ choices: [{ delta: { content: "结果已验收通过。" } }] })}\n\n`,
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: "call_orch_2",
+                            function: {
+                              name: "flow_complete_task",
+                              arguments: JSON.stringify({ summary: "协同任务全部完成" }),
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                })}\n\n`,
+                "data: [DONE]\n\n",
+              ];
+        return new Response(sse.join(""), {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+
+    try {
+      // 2. Register orchestrator model service + model
+      const svcRes = await authedReq("/api/model-services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "MockOrch",
+          baseUrl: `http://127.0.0.1:${mockOrchServer.port}/v1`,
+          apiKey: "sk-orch",
+          enabled: true,
+        }),
+      });
+      expect(svcRes.status).toBe(201);
+      const svc = (await svcRes.json()) as { id: number };
+
+      const addModelRes = await authedReq(`/api/model-services/${svc.id}/models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          modelId: "orch-brain-1",
+          name: "Orch Brain 1",
+          modelType: "llm",
+          supportsTools: true,
+          enabled: true,
+        }),
+      });
+      expect(addModelRes.status).toBe(201);
+
+      // 3. Create AI employee (role)
+      const roleRes = await authedReq("/api/roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "开发工程师",
+          description: "负责实现功能",
+          backend: "builtin",
+          model: "test-model",
+          systemPrompt: "你是资深全栈工程师",
+        }),
+      });
+      expect(roleRes.status).toBe(201);
+      const role = (await roleRes.json()) as { id: number };
+
+      // 4. Create AI team (group) with member
+      const createGroupRes = await authedReq("/api/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "全栈协同战队",
+          description: "自动化研发团队",
+          orchestratorModel: "orch-brain-1",
+          orchestratorPrompt: "严格按步骤调度",
+          roleIds: [role.id],
+        }),
+      });
+      expect(createGroupRes.status).toBe(201);
+      const group = (await createGroupRes.json()) as {
+        id: number;
+        memberCount: number;
+        members: Array<{ roleId: number; name: string }>;
+      };
+      expect(group.memberCount).toBe(1);
+      expect(group.members[0]?.name).toBe("开发工程师");
+
+      const listGroupsRes = await authedReq("/api/groups");
+      expect(listGroupsRes.status).toBe(200);
+      const listGroupsJson = (await listGroupsRes.json()) as { groups: Array<{ id: number }> };
+      expect(listGroupsJson.groups.some((g) => g.id === group.id)).toBe(true);
+
+      // 5. Create collaborative session in project
+      const projs = (await (await authedReq("/api/projects")).json()) as {
+        projects: Array<{ id: number }>;
+      };
+      const projectId = projs.projects[0].id;
+
+      const collabRes = await authedReq(`/api/groups/${group.id}/collab-sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId,
+          prompt: "完成一个协同测试任务",
+        }),
+      });
+      expect(collabRes.status).toBe(201);
+      const collab = (await collabRes.json()) as {
+        session: { id: string; kind: string };
+        task: { id: number };
+        run: { id: number; status: string };
+      };
+      expect(collab.session.kind).toBe("collab");
+      expect(collab.run.id).toBeGreaterThan(0);
+
+      // 6. Wait for 2-step orchestrator flow run to complete
+      let finalRunStatus = "";
+      for (let i = 0; i < 60; i++) {
+        const ctxRes = await authedReq(`/api/groups/collab-sessions/${collab.session.id}`);
+        expect(ctxRes.status).toBe(200);
+        const ctx = (await ctxRes.json()) as {
+          activeRun?: { status: string; currentStep: number };
+        };
+        finalRunStatus = ctx.activeRun?.status ?? "";
+        if (finalRunStatus === "completed" || finalRunStatus === "failed") break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(finalRunStatus).toBe("completed");
+      expect(orchStep).toBe(2);
+
+      // 7. Verify persisted flow messages
+      const msgsRes = await authedReq(`/api/groups/runs/${collab.run.id}/messages`);
+      expect(msgsRes.status).toBe(200);
+      const { messages } = (await msgsRes.json()) as {
+        messages: Array<{
+          senderType: string;
+          senderName: string;
+          content: string;
+          sessionId?: string;
+          status: string;
+        }>;
+      };
+      expect(messages.some((m) => m.senderType === "user" && m.content.includes("完成一个协同测试任务"))).toBe(true);
+      expect(messages.some((m) => m.senderType === "orchestrator" && m.content.includes("指派开发工程师"))).toBe(true);
+      const agentMsg = messages.find((m) => m.senderType === "agent" && m.senderName === "开发工程师");
+      expect(agentMsg?.status).toBe("complete");
+      expect(agentMsg?.sessionId).toBeTruthy();
+      expect(agentMsg?.content).toContain("PI_OK_RESPONSE");
+      expect(messages.some((m) => m.senderType === "system" && m.content.includes("协同任务全部完成"))).toBe(true);
+
+      // 8. Cancel + update + delete group
+      const cancelRes = await authedReq(`/api/groups/runs/${collab.run.id}/cancel`, {
+        method: "POST",
+      });
+      expect(cancelRes.status).toBe(200);
+
+      const updateRes = await authedReq(`/api/groups/${group.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "全栈协同战队-已更新" }),
+      });
+      expect(updateRes.status).toBe(200);
+      expect(((await updateRes.json()) as { name: string }).name).toBe("全栈协同战队-已更新");
+
+      const delRes = await authedReq(`/api/groups/${group.id}`, { method: "DELETE" });
+      expect(delRes.status).toBe(200);
+    } finally {
+      mockOrchServer.stop();
+    }
+  });
 });

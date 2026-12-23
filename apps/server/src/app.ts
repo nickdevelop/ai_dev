@@ -26,6 +26,9 @@ import { createMemoryRoutes, createMemorySettingsRoutes } from "./modules/memory
 import { MemoryService } from "./modules/memory/service.ts";
 import { createRoleRoutes } from "./modules/roles/routes.ts";
 import { RoleService } from "./modules/roles/service.ts";
+import { FlowEngine } from "./modules/groups/flow-engine.ts";
+import { createGroupRoutes } from "./modules/groups/routes.ts";
+import { GroupService } from "./modules/groups/service.ts";
 import { createTaskRoutes } from "./modules/tasks/routes.ts";
 import { TaskService } from "./modules/tasks/service.ts";
 import { McpService } from "./modules/mcp/service.ts";
@@ -64,6 +67,8 @@ export interface AppRuntime {
   knowledge: KnowledgeService;
   memory: MemoryService;
   roles: RoleService;
+  groups: GroupService;
+  flow: FlowEngine;
   tasks: TaskService;
   bot: BotService;
   bus: UnifiedEventBus;
@@ -103,6 +108,9 @@ export function createApp(options: CreateAppOptions): AppRuntime {
 
   const sessions = new CodingSessionService(appDb, projects, agents, piEngine, interactions, bus, mcp);
   const chats = new PureChatService(appDb, models, piEngine, bus, memory);
+  const flow = new FlowEngine(appDb, models, sessions, bus, options.fetcher);
+  flow.reconcileOrphans();
+  const groups = new GroupService(appDb, flow, sessions);
   const tasks = new TaskService(appDb, sessions, bus);
   const bot = new BotService(appDb, cipher, chats, sessions, bus);
   tasks.startScheduler();
@@ -151,6 +159,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   app.route("/api/memories", createMemoryRoutes(memory));
   app.route("/api/settings/memory", createMemorySettingsRoutes(memory));
   app.route("/api/roles", createRoleRoutes(roles));
+  app.route("/api/groups", createGroupRoutes(groups));
   app.route("/api/tasks", createTaskRoutes(tasks));
   app.route("/api/bot", createBotRoutes(bot));
 
@@ -199,12 +208,15 @@ export function createApp(options: CreateAppOptions): AppRuntime {
     knowledge,
     memory,
     roles,
+    groups,
+    flow,
     tasks,
     bot,
     bus,
     interactions,
     close: () => {
       tasks.stopScheduler();
+      flow.close();
       sessions.close();
       void bot.stopAll();
       appDb.close();

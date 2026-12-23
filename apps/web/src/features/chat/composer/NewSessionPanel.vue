@@ -17,6 +17,7 @@ import { useSessionsStore } from '../../../stores/sessions'
 import { useWorktreesStore } from '../../../stores/worktrees'
 import { usePromptsStore } from '../../../stores/prompts'
 import { useDraftsStore } from '../../../stores/drafts'
+import { useGroupsStore } from '../../../stores/groups'
 import {
   assembleComposerMessage,
   buildKnowledgeDocTags,
@@ -82,7 +83,7 @@ const sessions = useSessionsStore()
 const worktreesStore = useWorktreesStore()
 const promptsStore = usePromptsStore()
 const draftsStore = useDraftsStore()
-const groupsStore = { groups: [] as any[], loading: false, loadGroups: async () => {}, groupById: (_id: number) => undefined as any }
+const groupsStore = useGroupsStore()
 const workspaceDock = useWorkspaceDockStore()
 const router = useRouter()
 const route = useRoute()
@@ -1285,7 +1286,7 @@ async function createSession() {
           v-if="sessionMode === 'collab' && (groupsStore.groups ?? []).length === 0 && !groupsStore.loading"
           class="hint"
         >
-          暂无协同团队，可前往 <RouterLink to="/groups">团队中心</RouterLink> 创建。
+          暂无协同团队，可前往 <RouterLink to="/org/teams">AI 团队</RouterLink> 创建。
         </div>
         <div
           v-if="Array.isArray(projectsStore.projects) && projectsStore.projects.length === 0"

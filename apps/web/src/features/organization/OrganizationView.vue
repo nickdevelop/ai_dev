@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // OrganizationView: Main container for Organization center.
-// Hosts unified .page-header + grouped .org-tabs-bar (AI 提示词、记忆库、AI 助手、AI 员工、消息渠道)
+// Hosts unified .page-header + grouped .org-tabs-bar (AI 提示词、记忆库、AI 助手、AI 员工、AI 团队、消息渠道)
 // above the routed organization views.
 import { computed, onMounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
@@ -8,6 +8,7 @@ import { usePromptsStore } from '../../stores/prompts'
 import { useMemoriesStore } from '../../stores/memories'
 import { useChatsStore } from '../../stores/chats'
 import { useRolesStore } from '../../stores/roles'
+import { useGroupsStore } from '../../stores/groups'
 import { useBotStore } from '../../stores/bot'
 
 const route = useRoute()
@@ -17,6 +18,7 @@ const promptsStore = usePromptsStore()
 const memoriesStore = useMemoriesStore()
 const chatsStore = useChatsStore()
 const rolesStore = useRolesStore()
+const groupsStore = useGroupsStore()
 const botStore = useBotStore()
 
 onMounted(() => {
@@ -25,6 +27,7 @@ onMounted(() => {
   if (memoriesStore.memories.length === 0 && !memoriesStore.loading) void memoriesStore.loadMemories()
   if (chatsStore.groups.length === 0 && !chatsStore.groupsLoading) void chatsStore.loadGroups()
   if (rolesStore.roles.length === 0 && !rolesStore.loading) void rolesStore.loadRoles()
+  if (groupsStore.groups.length === 0 && !groupsStore.loading) void groupsStore.loadGroups()
   if (botStore.channels.length === 0 && !botStore.loading) void botStore.loadAll()
 })
 
@@ -66,6 +69,13 @@ const tabs: OrgTabItem[] = [
     count: () => rolesStore.roles.length || null,
   },
   {
+    name: 'org-teams',
+    path: '/org/teams',
+    label: 'AI 团队',
+    group: 'workforce',
+    count: () => groupsStore.groups.length || null,
+  },
+  {
     name: 'org-channels',
     path: '/org/channels',
     label: '消息渠道',
@@ -100,7 +110,7 @@ function showSeparatorBefore(index: number): boolean {
           <h1 class="page-title">组织与团队</h1>
         </div>
         <p class="page-subtitle">
-          统一治理提示词、长期记忆、AI 助手、专职数字员工与外部消息渠道
+          统一治理提示词、长期记忆、AI 助手、专职数字员工、多专家团队与外部消息渠道
         </p>
       </div>
     </header>

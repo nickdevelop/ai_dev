@@ -37,6 +37,7 @@ import { computeContextUsage } from '../../shared/contextUsage'
 import { ellipsisMiddle, formatTokens } from '../../shared/format'
 import SessionHeader from './pane/SessionHeader.vue'
 import { resolveMarkdownFileTarget } from './rendering/resolveMarkdownFileTarget'
+import CollabSessionChatView from '../groups/CollabSessionChatView.vue'
 import MessageView from './rendering/MessageView.vue'
 import CapabilityControls from './CapabilityControls.vue'
 import ModelSelect from './composer/ModelSelect.vue'
@@ -965,6 +966,7 @@ function reconnect() {
 }
 
 const activeTurnProgress = computed(() => sessions.progressFor(props.sessionId))
+
 // removeSession deletes the platform index entry and returns to the project. The
 // agent-native transcript is untouched, which the confirmation says. The
 // deleted session also leaves the tab bar and releases its streams.
@@ -1011,8 +1013,16 @@ async function removeSession() {
         }"
       >
         <!-- Collab Session IM View when kind is collab -->
+        <CollabSessionChatView
+          v-if="isCollabSession && activeSession"
+          :project-id="props.projectId"
+          :session-id="props.sessionId"
+          :session="activeSession"
+          @delete="confirmingDelete = true"
+          @open-session="openChildSession"
+        />
 
-        <div class="message-column">
+        <div v-else class="message-column">
           <SessionHeader
             :session="activeSession"
             @delete="confirmingDelete = true"

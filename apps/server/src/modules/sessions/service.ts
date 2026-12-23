@@ -94,6 +94,7 @@ function parseModelString(
 
 export class CodingSessionService {
   private activeTurns = new Map<string, ActiveTurnState>();
+  private eventListeners = new Map<string, Set<(event: NormalizedEvent) => void>>();
   private acpCommandOverride?: (backend: string) => { command: string; args: string[] } | undefined;
   private acpHosts: AcpHostManager;
 
@@ -313,7 +314,228 @@ export class CodingSessionService {
     }
 
     this.bus.publish("sessions", sessionRow.id, event.type, event);
+    const listeners = this.eventListeners.get(sessionRow.id);
+    if (listeners && listeners.size > 0) {
+      for (const fn of listeners) {
+        try {
+          fn(event);
+        } catch {
+          // ignore listener errors
+        }
+      }
+    }
     return event;
+  }
+
+  addEventListener(sessionId: string, fn: (event: NormalizedEvent) => void): () => void {
+    let set = this.eventListeners.get(sessionId);
+    if (!set) {
+      set = new Set();
+      this.eventListeners.set(sessionId, set);
+    }
+    set.add(fn);
+    return () => {
+      const cur = this.eventListeners.get(sessionId);
+      if (!cur) return;
+      cur.delete(fn);
+      if (cur.size === 0) this.eventListeners.delete(sessionId);
+    };
+  }
+
+  indexCollabSession(input: {
+    projectId: number;
+    groupId: number;
+    taskId: number;
+    worktreeId?: number;
+    nativeSessionId: string;
+    title: string;
+    model: string;
+  }): AgentSessionDto {
+    const now = new Date().toISOString();
+    const id = `sess_collab_${randomUUID().slice(0, 12)}`;
+    const row = this.appDb.db
+      .insert(sessions)
+      .values({
+        id,
+        projectId: input.projectId,
+        kind: "collab",
+        backend: "collab",
+        instanceId: `collab_${input.groupId}`,
+        nativeSessionId: input.nativeSessionId,
+        worktreeId: input.worktreeId ?? 0,
+        title: input.title,
+        model: input.model,
+        source: `group:${input.groupId}:task:${input.taskId}`,
+        permissionMode: "default",
+        executionMode: "build",
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    return this.toDto(row);
+  }
+
+  getCollabSession(sessionId: string): AgentSessionDto | null {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.kind, "collab")))
+      .get();
+    return row ? this.toDto(row) : null;
+  }
+
+  touchCollabSession(
+    nativeSessionId: string,
+    title?: string,
+    status?: "active" | "stopped" | "disconnected",
+  ): void {
+    const existing = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.kind, "collab"), eq(sessions.nativeSessionId, nativeSessionId)))
+      .get();
+    if (!existing) return;
+    this.appDb.db
+      .update(sessions)
+      .set({
+        ...(title ? { title } : {}),
+        ...(status ? { status } : {}),
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(sessions.id, existing.id))
+      .run();
+  }
+
+  async waitForTurn(
+    projectId: number,
+    sessionId: string,
+    opts?: {
+      timeoutMs?: number;
+      autoResolveInteractions?: boolean;
+      autoFormAnswer?: string;
+      onChunk?: (chunk: string) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<{
+    sessionId: string;
+    backend: string;
+    model: string;
+    summary: string;
+    status: "completed" | "failed";
+    error?: string;
+    durationMs: number;
+  }> {
+    const startedAt = Date.now();
+    const sess = this.getSession(projectId, sessionId);
+    if (!sess) {
+      throw new Error("session_not_found");
+    }
+
+    const getLatestAssistantSummary = () => {
+      try {
+        const hist = this.getHistory(projectId, sessionId, { limit: 50 });
+        for (let i = hist.events.length - 1; i >= 0; i -= 1) {
+          const ev = hist.events[i];
+          if (ev?.type === "message" && ev.message?.role === "assistant" && ev.message.text?.trim()) {
+            return ev.message.text.trim();
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return "";
+    };
+
+    if (!this.activeTurns.has(sessionId)) {
+      return {
+        sessionId,
+        backend: sess.backend,
+        model: sess.model ?? "",
+        summary: getLatestAssistantSummary(),
+        status: sess.status === "stopped" || sess.status === "disconnected" ? "failed" : "completed",
+        durationMs: Date.now() - startedAt,
+      };
+    }
+
+    const timeoutMs = opts?.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 10 * 60_000;
+    const autoResolve = opts?.autoResolveInteractions !== false;
+    const autoFormAnswer =
+      opts?.autoFormAnswer ||
+      "【中控自动应答】: 当前为中控自动化协同执行，请勿挂起提问，请自主推断并在总结报告中呈现。";
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let streamedText = "";
+      let finalText = "";
+      let lastError = "";
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let unsub: (() => void) | null = null;
+
+      const finish = (outcome: "completed" | "failed", err?: string) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (unsub) unsub();
+        opts?.signal?.removeEventListener("abort", onAbort);
+        const summary = (finalText || streamedText || getLatestAssistantSummary()).trim();
+        resolve({
+          sessionId,
+          backend: sess.backend,
+          model: sess.model ?? "",
+          summary,
+          status: outcome,
+          ...(err ? { error: err } : {}),
+          durationMs: Date.now() - startedAt,
+        });
+      };
+
+      const onAbort = () => {
+        this.stopSession(projectId, sessionId, true);
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (unsub) unsub();
+        reject(new Error("cancelled"));
+      };
+
+      unsub = this.addEventListener(sessionId, (event) => {
+        if (event.type === "message" && event.message?.role === "assistant") {
+          if (event.message.final) {
+            finalText = event.message.text || finalText;
+          } else if (event.message.text) {
+            streamedText += event.message.text;
+            opts?.onChunk?.(event.message.text);
+          }
+        } else if (event.type === "error" && event.error?.message) {
+          lastError = event.error.message;
+        } else if (autoResolve && event.type === "interaction" && event.interaction?.phase === "requested") {
+          if (event.interaction.kind === "permission" && event.interaction.permission) {
+            this.replyPermission(event.interaction.permission.id, "once", "auto-allowed by flow");
+          } else if (event.interaction.kind === "form" && event.interaction.form) {
+            this.replyForm(event.interaction.form.id, { answer: autoFormAnswer }, "accept");
+          }
+        } else if (event.type === "turn" && event.turn?.phase === "ended") {
+          if (event.turn.outcome === "failed" || event.turn.outcome === "cancelled") {
+            finish("failed", lastError || `turn ${event.turn.outcome}`);
+          } else {
+            finish("completed");
+          }
+        }
+      });
+
+      timer = setTimeout(() => {
+        finish("failed", `wait_turn_timeout_${timeoutMs}ms`);
+      }, timeoutMs);
+
+      opts?.signal?.addEventListener("abort", onAbort, { once: true });
+
+      // Re-check in case the turn ended right before listener registration
+      if (!this.activeTurns.has(sessionId)) {
+        finish("completed");
+      }
+    });
   }
 
   getHistory(projectId: number, sessionId: string, opts?: { limit?: number }) {

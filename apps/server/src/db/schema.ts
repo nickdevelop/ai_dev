@@ -267,6 +267,87 @@ export const agentRoles = sqliteTable("agent_roles", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const agentGroups = sqliteTable("agent_groups", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  orchestratorModel: text("orchestrator_model").notNull().default(""),
+  orchestratorPrompt: text("orchestrator_prompt").notNull().default(""),
+  icon: text("icon").notNull().default(""),
+  color: text("color").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const groupMembers = sqliteTable("group_members", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  groupId: integer("group_id")
+    .notNull()
+    .references(() => agentGroups.id, { onDelete: "cascade" }),
+  roleId: integer("role_id")
+    .notNull()
+    .references(() => agentRoles.id, { onDelete: "cascade" }),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+});
+
+export const groupTasks = sqliteTable("group_tasks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  groupId: integer("group_id")
+    .notNull()
+    .references(() => agentGroups.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  projectId: integer("project_id").notNull(),
+  worktreeId: integer("worktree_id").notNull().default(0),
+  prompt: text("prompt").notNull().default(""),
+  scheduleType: text("schedule_type").notNull().default("manual"),
+  scheduledAt: text("scheduled_at").notNull().default(""),
+  cronExpr: text("cron_expr").notNull().default(""),
+  scheduleEnabled: integer("schedule_enabled", { mode: "boolean" }).notNull().default(false),
+  lastRunAt: text("last_run_at").notNull().default(""),
+  nextRunAt: text("next_run_at").notNull().default(""),
+  lastRunStatus: text("last_run_status").notNull().default("idle"),
+  status: text("status").notNull().default("active"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const flowRuns = sqliteTable("flow_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  taskId: integer("task_id").notNull(),
+  groupId: integer("group_id").notNull().default(0),
+  projectId: integer("project_id").notNull(),
+  worktreeId: integer("worktree_id").notNull().default(0),
+  status: text("status").notNull().default("running"),
+  currentStep: integer("current_step").notNull().default(0),
+  maxSteps: integer("max_steps").notNull().default(20),
+  orchestratorModel: text("orchestrator_model").notNull().default(""),
+  triggerType: text("trigger_type").notNull().default("manual"),
+  prompt: text("prompt").notNull().default(""),
+  error: text("error").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  finishedAt: text("finished_at").notNull().default(""),
+});
+
+export const flowMessages = sqliteTable("flow_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  runId: integer("run_id")
+    .notNull()
+    .references(() => flowRuns.id, { onDelete: "cascade" }),
+  senderType: text("sender_type").notNull(),
+  senderName: text("sender_name").notNull().default(""),
+  roleId: integer("role_id").notNull().default(0),
+  targetRoleId: integer("target_role_id").notNull().default(0),
+  content: text("content").notNull().default(""),
+  reasoning: text("reasoning").notNull().default(""),
+  sessionId: text("session_id").notNull().default(""),
+  status: text("status").notNull().default("complete"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const tasks = sqliteTable("tasks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   title: text("title").notNull(),

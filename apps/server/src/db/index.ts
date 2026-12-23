@@ -283,6 +283,84 @@ CREATE TABLE IF NOT EXISTS agent_roles (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS agent_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  orchestrator_model TEXT NOT NULL DEFAULT '',
+  orchestrator_prompt TEXT NOT NULL DEFAULT '',
+  icon TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id INTEGER NOT NULL REFERENCES agent_groups(id) ON DELETE CASCADE,
+  role_id INTEGER NOT NULL REFERENCES agent_roles(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(group_id, role_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_members_gid ON group_members(group_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS group_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id INTEGER NOT NULL REFERENCES agent_groups(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  project_id INTEGER NOT NULL,
+  worktree_id INTEGER NOT NULL DEFAULT 0,
+  prompt TEXT NOT NULL DEFAULT '',
+  schedule_type TEXT NOT NULL DEFAULT 'manual',
+  scheduled_at TEXT NOT NULL DEFAULT '',
+  cron_expr TEXT NOT NULL DEFAULT '',
+  schedule_enabled INTEGER NOT NULL DEFAULT 0,
+  last_run_at TEXT NOT NULL DEFAULT '',
+  next_run_at TEXT NOT NULL DEFAULT '',
+  last_run_status TEXT NOT NULL DEFAULT 'idle',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_tasks_gid ON group_tasks(group_id, id);
+
+CREATE TABLE IF NOT EXISTS flow_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  group_id INTEGER NOT NULL DEFAULT 0,
+  project_id INTEGER NOT NULL,
+  worktree_id INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'running',
+  current_step INTEGER NOT NULL DEFAULT 0,
+  max_steps INTEGER NOT NULL DEFAULT 20,
+  orchestrator_model TEXT NOT NULL DEFAULT '',
+  trigger_type TEXT NOT NULL DEFAULT 'manual',
+  prompt TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_flow_runs_task ON flow_runs(task_id, id);
+
+CREATE TABLE IF NOT EXISTS flow_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES flow_runs(id) ON DELETE CASCADE,
+  sender_type TEXT NOT NULL,
+  sender_name TEXT NOT NULL DEFAULT '',
+  role_id INTEGER NOT NULL DEFAULT 0,
+  target_role_id INTEGER NOT NULL DEFAULT 0,
+  content TEXT NOT NULL DEFAULT '',
+  reasoning TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'complete',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_flow_messages_run ON flow_messages(run_id, id);
+
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
