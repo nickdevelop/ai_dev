@@ -94,8 +94,8 @@
 | `GET` | `/api/agent-backends/:backend/usage` | 获取指定后端会话与 Token 用量统计 |
 | `GET` | `/api/agent-backends/:backend/models` | 获取指定后端可用模型列表（`builtin` 动态汇总模型服务；ACP 后端读 `agent_models`） |
 | `POST` | `/api/agent-backends/:backend/models/refresh` | 触发外部 ACP Agent 实时探测并刷新本地模型目录 |
-| `PATCH` | `/api/agent-backends/:backend/models` | 单个切换模型启用状态（Body: `{ modelId, enabled }`） |
-| `PUT` | `/api/agent-backends/:backend/models/enabled` | 批量更新某后端已启用模型集合 |
+| `PATCH` | `/api/agent-backends/:backend/models` | 单个切换 ACP 模型启用状态或显示配置（Body: `{ modelId, enabled, ... }`；`builtin` 返回 `400 managed_in_models`） |
+| `PUT` | `/api/agent-backends/:backend/models/enabled` | 批量更新某 ACP 后端已启用模型集合（`builtin` 返回 `400 managed_in_models`） |
 
 ---
 

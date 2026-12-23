@@ -356,6 +356,25 @@ rl.on("line", (line) => {
     const builtinModels = await authedReq("/api/agent-backends/builtin/models");
     const bmJson = (await builtinModels.json()) as { models: Array<{ id: string }> };
     expect(bmJson.models.some((m) => m.id === "MockOpenAI/gpt-4o-mini")).toBe(true);
+
+    // Builtin model mutations are managed in Model Management, not Agent model catalog
+    const builtinPatch = await authedReq("/api/agent-backends/builtin/models", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ modelId: "MockOpenAI/gpt-4o-mini", enabled: false }),
+    });
+    expect(builtinPatch.status).toBe(400);
+    const builtinPatchJson = (await builtinPatch.json()) as { code: string };
+    expect(builtinPatchJson.code).toBe("managed_in_models");
+
+    const builtinBulk = await authedReq("/api/agent-backends/builtin/models/enabled", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(builtinBulk.status).toBe(400);
+    const builtinBulkJson = (await builtinBulk.json()) as { code: string };
+    expect(builtinBulkJson.code).toBe("managed_in_models");
   });
 
   test("3. External Agent (agy & opencode) args + ACP model sync + ACP turn execution", async () => {

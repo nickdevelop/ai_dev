@@ -267,6 +267,10 @@ function supportsModels(backend: string): boolean {
   return agents.backendFor(backend)?.capabilities.modelSelection === true
 }
 
+function showModelCatalog(backend: string): boolean {
+  return supportsModels(backend) && backend !== 'builtin'
+}
+
 async function loadModels(backend: string, refresh: boolean) {
   modelsLoading[backend] = true
   try {
@@ -546,7 +550,7 @@ function runDiagnostics() {
               常规与权限
             </button>
             <button
-              v-if="supportsModels(agent.backend)"
+              v-if="showModelCatalog(agent.backend)"
               type="button"
               role="tab"
               class="agent-inner-tab"
@@ -795,7 +799,7 @@ function runDiagnostics() {
 
           <!-- Agent available models catalog -->
           <div
-            v-if="supportsModels(agent.backend)"
+            v-if="showModelCatalog(agent.backend)"
             v-show="!props.hideHeader || agentInnerTab === 'models'"
             class="models inset-block"
             :data-test="`agent-models-${agent.backend}`"

@@ -125,6 +125,9 @@ export function createAgentBackendsRoutes(registry: AgentRegistryService): Hono 
   app.patch("/:backend/models", async (c) => {
     const backend = c.req.param("backend");
     if (!isKnownBackend(backend)) return apiError(c, 404, "unknown_backend");
+    if (backend === "builtin") {
+      return apiError(c, 400, "managed_in_models", "内置模型请在「模型管理」中配置");
+    }
     const body = await c.req.json<any>().catch(() => null);
     if (!body?.modelId) return apiError(c, 400, "invalid_request", "modelId is required");
     const updated = registry.patchBackendModel(backend, body.modelId, {
@@ -140,6 +143,9 @@ export function createAgentBackendsRoutes(registry: AgentRegistryService): Hono 
   app.put("/:backend/models/enabled", async (c) => {
     const backend = c.req.param("backend");
     if (!isKnownBackend(backend)) return apiError(c, 404, "unknown_backend");
+    if (backend === "builtin") {
+      return apiError(c, 400, "managed_in_models", "内置模型请在「模型管理」中配置");
+    }
     const body = await c.req.json<any>().catch(() => null);
     if (!body || typeof body.enabled !== "boolean") {
       return apiError(c, 400, "invalid_request");
