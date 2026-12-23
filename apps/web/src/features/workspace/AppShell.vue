@@ -207,10 +207,9 @@ function onAddCodeCommentFromDock(card: any) {
     const cards = existing.commentCards ? [...existing.commentCards, card] : [card]
     drafts.setSessionDraft(sessionId.value, { commentCards: cards })
   } else if (newSessionRoute.value) {
-    const pId = projectId.value ?? drafts.newSessionDraft.projectId
-    const existing = drafts.getNewSessionDraft(pId)
+    const existing = drafts.getNewSessionDraft(null)
     const cards = existing.commentCards ? [...existing.commentCards, card] : [card]
-    drafts.setNewSessionDraft({ commentCards: cards }, pId)
+    drafts.setNewSessionDraft({ commentCards: cards }, null)
   }
 }
 

@@ -104,7 +104,11 @@ const resolveRouteProjectId = (): number | null => {
 // 结果是用户没选过任何项目也会把会话建到另一个项目里。
 const initialProjectId = resolveRouteProjectId()
 
-const initialDraft = draftsStore.getNewSessionDraft(initialProjectId)
+// 输入框内容（文本、附件、评论卡片、引用标签）始终作为全局草稿读写，不绑定到具体项目；
+// 只有 Git 工作树（worktreeId）属于项目维度状态。
+const initialDraft = draftsStore.getNewSessionDraft(null)
+const initialWorktreeDraft =
+  initialProjectId !== null ? draftsStore.getNewSessionDraft(initialProjectId) : null
 
 let isRestoringDraft = false
 
@@ -204,7 +208,7 @@ const textareaPlaceholder = computed(() => {
 })
 
 const selectedProjectId = ref<number | null>(initialProjectId)
-const selectedWorktreeId = ref<number>(initialDraft.worktreeId ?? 0)
+const selectedWorktreeId = ref<number>(initialWorktreeDraft?.worktreeId ?? 0)
 
 watch(
   [selectedProjectId, selectedWorktreeId],
@@ -239,13 +243,13 @@ watch(
   commentCards,
   (cards) => {
     if (isRestoringDraft) return
-    draftsStore.setNewSessionDraft({ commentCards: cards }, selectedProjectId.value)
+    draftsStore.setNewSessionDraft({ commentCards: cards }, null)
   },
   { deep: true },
 )
 
 watch(
-  () => draftsStore.getNewSessionDraft(selectedProjectId.value).commentCards,
+  () => draftsStore.getNewSessionDraft(null).commentCards,
   (cards) => {
     const next = Array.isArray(cards) ? cards : []
     const changed =
@@ -401,9 +405,9 @@ watch(
   { immediate: true },
 )
 
-const selectedBackend = ref<BackendId | ''>(initialDraft.backend ?? '')
+const selectedBackend = ref<BackendId | ''>('')
 const messageText = ref(initialDraft.messageText ?? '')
-const selectedModel = ref(initialDraft.model ?? '')
+const selectedModel = ref('')
 const modelOk = ref(false)
 const modelFailed = ref(false)
 const modelIntersectionEmpty = ref(false)
@@ -495,56 +499,20 @@ async function runPrewarmIfSupported() {
 }
 
 watch(selectedProjectId, (newId, oldId) => {
-  if (oldId && oldId !== newId) {
-    draftsStore.setNewSessionDraft(
-      {
-        projectId: oldId,
-        backend: selectedBackend.value,
-        model: selectedModel.value,
-        messageText: messageText.value,
-        attachedImages: attachedImages.value,
-        worktreeId: selectedWorktreeId.value,
-        commentCards: commentCards.value,
-        attachedRolePrompt: attachedRolePrompt.value,
-        attachedFlowPrompt: attachedFlowPrompt.value,
-        attachedSessions: attachedSessions.value,
-        attachedKnowledgeDocs: attachedKnowledgeDocs.value,
-      },
-      oldId,
-    )
+  if (oldId !== null && oldId !== undefined && oldId !== newId) {
+    draftsStore.setNewSessionDraft({ worktreeId: selectedWorktreeId.value }, oldId)
   }
 
-  // 项目被清空（空白新建会话入口）时同样有一份 global 草稿：回显它的内容，
-  // 而不是把上一个项目的输入留在框里。
+  // 切换项目不得改动 Agent 选择与输入框全局内容，仅同步项目维度状态（工作树与路由）。
   isRestoringDraft = true
   draftsStore.setActiveNewSessionProject(newId === null ? null : Number(newId))
-  const targetDraft = draftsStore.getNewSessionDraft(newId)
-  messageText.value = targetDraft.messageText || ''
-  commentCards.value = Array.isArray(targetDraft.commentCards) ? [...targetDraft.commentCards] : []
-  // Drafts carry the backend explicitly; the project entity itself is
-  // backend-agnostic, so fall straight to the first selectable backend.
-  const preferredBackend = targetDraft.backend || firstSelectableBackend()
-  selectedBackend.value = selectableBackends.value.some(
-    (entry) => entry.backend === preferredBackend,
-  )
-    ? preferredBackend
-    : firstSelectableBackend()
-  selectedModel.value = targetDraft.model || ''
-  attachedRolePrompt.value = targetDraft.attachedRolePrompt ?? null
-  attachedFlowPrompt.value = targetDraft.attachedFlowPrompt ?? null
-  attachedSessions.value = Array.isArray(targetDraft.attachedSessions)
-    ? [...targetDraft.attachedSessions]
-    : []
-  attachedKnowledgeDocs.value = Array.isArray(targetDraft.attachedKnowledgeDocs)
-    ? [...targetDraft.attachedKnowledgeDocs]
-    : []
-  selectedWorktreeId.value = targetDraft.worktreeId ?? 0
+  const targetWorktreeDraft = newId !== null ? draftsStore.getNewSessionDraft(newId) : null
+  selectedWorktreeId.value = targetWorktreeDraft?.worktreeId ?? 0
   if (newId && projectsStore.byId(Number(newId))?.isGit) {
     void worktreesStore.load(Number(newId)).then(clampWorktreeSelection)
   } else {
     selectedWorktreeId.value = 0
   }
-  attachedImages.value = Array.isArray(targetDraft.attachedImages) ? [...targetDraft.attachedImages] : []
   void nextTick(() => {
     isRestoringDraft = false
   })
@@ -561,17 +529,7 @@ watch(selectedProjectId, (newId, oldId) => {
 
 watch(messageText, (val) => {
   if (isRestoringDraft) return
-  draftsStore.setNewSessionDraft({ messageText: val }, selectedProjectId.value)
-})
-
-watch(selectedBackend, (val) => {
-  if (isRestoringDraft) return
-  draftsStore.setNewSessionDraft({ backend: val }, selectedProjectId.value)
-})
-
-watch(selectedModel, (val) => {
-  if (isRestoringDraft) return
-  draftsStore.setNewSessionDraft({ model: val }, selectedProjectId.value)
+  draftsStore.setNewSessionDraft({ messageText: val }, null)
 })
 
 watch(
@@ -585,7 +543,7 @@ watch(
         attachedSessions: refs,
         attachedKnowledgeDocs: knowledgeDocs,
       },
-      selectedProjectId.value,
+      null,
     )
   },
   { deep: true },
@@ -593,6 +551,7 @@ watch(
 
 watch(selectedWorktreeId, (val) => {
   if (isRestoringDraft) return
+  if (selectedProjectId.value === null) return
   draftsStore.setNewSessionDraft({ worktreeId: val }, selectedProjectId.value)
 })
 
@@ -709,7 +668,7 @@ watch(
   attachedImages,
   (val) => {
     if (isRestoringDraft) return
-    draftsStore.setNewSessionDraft({ attachedImages: val }, selectedProjectId.value)
+    draftsStore.setNewSessionDraft({ attachedImages: val }, null)
   },
   { deep: true },
 )
@@ -778,16 +737,18 @@ function onPickBackend(backend: string) {
   selectBackend(backend as BackendId)
 }
 
-function firstSelectableBackend(): BackendId | '' {
-  return selectableBackends.value[0]?.backend ?? ''
+function defaultSelectableBackend(): BackendId | '' {
+  if (selectableBackends.value.some((entry) => entry.backend === 'builtin')) {
+    return 'builtin'
+  }
+  return sortedBackends.value[0]?.backend ?? ''
 }
 
-// A restored draft may name a backend the operator has since disabled: fall
-// back to the first selectable one rather than showing an unpressable choice.
+// A disabled backend may no longer be chosen: fall back to the default selectable one.
 watch(selectableBackends, (list) => {
   if (selectedBackend.value === '') return
   if (!list.some((entry) => entry.backend === selectedBackend.value)) {
-    selectedBackend.value = list[0]?.backend ?? ''
+    selectedBackend.value = defaultSelectableBackend()
     selectedModel.value = ''
     modelOk.value = false
   }
@@ -842,7 +803,7 @@ onMounted(async () => {
     selectedBackend.value === '' ||
     !selectableBackends.value.some((entry) => entry.backend === selectedBackend.value)
   ) {
-    selectedBackend.value = firstSelectableBackend()
+    selectedBackend.value = defaultSelectableBackend()
   }
   textareaRef.value?.focus()
 })
@@ -867,6 +828,9 @@ function resetComposer() {
   attachedSessions.value = []
   attachedKnowledgeDocs.value = []
   selectedExecutionMode.value = 'build'
+  selectedBackend.value = defaultSelectableBackend()
+  selectedModel.value = ''
+  modelOk.value = false
   void nextTick(() => {
     isRestoringDraft = false
   })
@@ -922,7 +886,7 @@ async function createSession() {
       creating.value = false
       if (res && res.session) {
         const sessionId = res.session.id || (res.session as any).ID
-        draftsStore.clearNewSessionDraft(targetProjectId)
+        draftsStore.clearNewSessionDraft(null)
         resetComposer()
         emit('created', sessionId, targetProjectId)
       }
@@ -1005,7 +969,7 @@ async function createSession() {
     if (draftToPromote && promotedCommands && promotedCommands.length > 0) {
       sessions.setSessionCommandsCache(created.id, promotedCommands)
     }
-    draftsStore.clearNewSessionDraft(targetProjectId)
+    draftsStore.clearNewSessionDraft(null)
     resetComposer()
     emit('created', created.id, targetProjectId)
   }
@@ -1020,7 +984,7 @@ async function createSession() {
       <div class="new-session-header flex items-center justify-between mb-4">
         <div>
           <h1>新建会话</h1>
-          <p class="subtitle">描述你要做的事，在下方选择 Agent、项目与工作树</p>
+          <p class="subtitle">描述你要做的事，在下方选择项目、工作树与 Agent</p>
         </div>
         <div class="session-mode-switch-group">
           <div class="mode-switch" role="tablist" aria-label="会话模式">
@@ -1179,106 +1143,110 @@ async function createSession() {
         </ChatComposerFrame>
 
         <div class="context-picker-row" aria-label="会话上下文选择" data-test="context-picker-row">
-          <ContextLabelPicker
-            v-if="sessionMode === 'agent'"
-            :model-value="selectedAgentModelValue"
-            :options="agentOptions"
-            :placeholder="agents.backendsLoaded ? 'Agent' : '加载中…'"
-            search-placeholder="搜索 Agent…"
-            no-data-text="没有匹配的 Agent"
-            data-test="agent-picker"
-            aria-label="选择 Agent"
-            @update:model-value="onPickBackend"
-          >
-            <template #icon="{ selected }">
-              <BackendIcon
-                v-if="selected?.backend"
-                :backend="selected.backend as BackendId"
-                size="sm"
-              />
-              <svg v-else width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <rect x="2.5" y="3.5" width="11" height="9" rx="1.5" />
-                <path d="M5.5 7l1.8 1.5L5.5 10M8.5 10h2.5" />
-              </svg>
-            </template>
-            <template #option-icon="{ option }">
-              <BackendIcon
-                v-if="option.backend"
-                :backend="option.backend as BackendId"
-                size="sm"
-              />
-            </template>
-          </ContextLabelPicker>
+          <div class="context-picker-left">
+            <ContextLabelPicker
+              v-model="selectedProjectId"
+              :options="projectOptions"
+              placeholder="项目"
+              search-placeholder="搜索项目名称或路径…"
+              no-data-text="暂无可选项目"
+              mono-sub
+              clearable
+              :footer-text="projectFooterText"
+              :footer-action-label="Array.isArray(projectsStore.projects) && projectsStore.projects.length === 0 ? '新建项目' : undefined"
+              data-test="project-select"
+              aria-label="选择项目"
+              @clear="onClearProject"
+              @footer-action="emit('manage', 'create', null)"
+            >
+              <template #icon>
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <path d="M2 4a1 1 0 0 1 1-1h3.5l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4z" />
+                </svg>
+              </template>
+            </ContextLabelPicker>
 
-          <ContextLabelPicker
-            v-else
-            v-model="selectedGroupId"
-            :options="groupOptions"
-            placeholder="协同团队"
-            search-placeholder="搜索协同团队…"
-            no-data-text="没有匹配的协同团队"
-            data-test="group-select"
-            aria-label="选择协同团队"
-          >
-            <template #icon>
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <circle cx="8" cy="8" r="2.8" />
-                <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
-              </svg>
+            <template v-if="projectIsGit">
+              <span class="picker-sep" aria-hidden="true">/</span>
+              <div class="worktree-picker-wrap" data-test="worktree-selector">
+                <ContextLabelPicker
+                  v-model="selectedWorktreeId"
+                  :options="worktreeOptions"
+                  placeholder="主工作区"
+                  search-placeholder="搜索分支或路径…"
+                  no-data-text="没有匹配的工作树"
+                  mono-sub
+                  :footer-text="worktreeFooterText"
+                  footer-action-label="管理工作树"
+                  data-test="worktree-select"
+                  aria-label="选择工作树"
+                  @footer-action="onManageWorktrees"
+                >
+                  <template #icon>
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                      <circle cx="4.5" cy="4" r="1.7" />
+                      <circle cx="4.5" cy="12" r="1.7" />
+                      <circle cx="11.5" cy="5.5" r="1.7" />
+                      <path d="M4.5 5.7v4.6M11.5 7.2c0 2.8-3.8 2.8-7 2.8" />
+                    </svg>
+                  </template>
+                </ContextLabelPicker>
+              </div>
             </template>
-          </ContextLabelPicker>
+          </div>
 
-          <span class="picker-sep" aria-hidden="true">/</span>
+          <div class="context-picker-right">
+            <ContextLabelPicker
+              v-if="sessionMode === 'agent'"
+              :model-value="selectedAgentModelValue"
+              :options="agentOptions"
+              :placeholder="agents.backendsLoaded ? 'Agent' : '加载中…'"
+              search-placeholder="搜索 Agent…"
+              no-data-text="没有匹配的 Agent"
+              align="right"
+              data-test="agent-picker"
+              aria-label="选择 Agent"
+              @update:model-value="onPickBackend"
+            >
+              <template #icon="{ selected }">
+                <BackendIcon
+                  v-if="selected?.backend"
+                  :backend="selected.backend as BackendId"
+                  size="sm"
+                />
+                <svg v-else width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <rect x="2.5" y="3.5" width="11" height="9" rx="1.5" />
+                  <path d="M5.5 7l1.8 1.5L5.5 10M8.5 10h2.5" />
+                </svg>
+              </template>
+              <template #option-icon="{ option }">
+                <BackendIcon
+                  v-if="option.backend"
+                  :backend="option.backend as BackendId"
+                  size="sm"
+                />
+              </template>
+            </ContextLabelPicker>
 
-          <ContextLabelPicker
-            v-model="selectedProjectId"
-            :options="projectOptions"
-            placeholder="项目"
-            search-placeholder="搜索项目名称或路径…"
-            no-data-text="暂无可选项目"
-            mono-sub
-            clearable
-            :footer-text="projectFooterText"
-            :footer-action-label="Array.isArray(projectsStore.projects) && projectsStore.projects.length === 0 ? '新建项目' : undefined"
-            data-test="project-select"
-            aria-label="选择项目"
-            @clear="onClearProject"
-            @footer-action="emit('manage', 'create', null)"
-          >
-            <template #icon>
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <path d="M2 4a1 1 0 0 1 1-1h3.5l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4z" />
-              </svg>
-            </template>
-          </ContextLabelPicker>
-
-          <template v-if="projectIsGit">
-            <span class="picker-sep" aria-hidden="true">/</span>
-            <div class="worktree-picker-wrap" data-test="worktree-selector">
-              <ContextLabelPicker
-                v-model="selectedWorktreeId"
-                :options="worktreeOptions"
-                placeholder="主工作区"
-                search-placeholder="搜索分支或路径…"
-                no-data-text="没有匹配的工作树"
-                mono-sub
-                :footer-text="worktreeFooterText"
-                footer-action-label="管理工作树"
-                data-test="worktree-select"
-                aria-label="选择工作树"
-                @footer-action="onManageWorktrees"
-              >
-                <template #icon>
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                    <circle cx="4.5" cy="4" r="1.7" />
-                    <circle cx="4.5" cy="12" r="1.7" />
-                    <circle cx="11.5" cy="5.5" r="1.7" />
-                    <path d="M4.5 5.7v4.6M11.5 7.2c0 2.8-3.8 2.8-7 2.8" />
-                  </svg>
-                </template>
-              </ContextLabelPicker>
-            </div>
-          </template>
+            <ContextLabelPicker
+              v-else
+              v-model="selectedGroupId"
+              :options="groupOptions"
+              placeholder="协同团队"
+              search-placeholder="搜索协同团队…"
+              no-data-text="没有匹配的协同团队"
+              align="right"
+              data-test="group-select"
+              aria-label="选择协同团队"
+            >
+              <template #icon>
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <circle cx="8" cy="8" r="2.8" />
+                  <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
+                </svg>
+              </template>
+            </ContextLabelPicker>
+          </div>
         </div>
 
         <div
@@ -1468,10 +1436,22 @@ async function createSession() {
 .context-picker-row {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 2px;
+}
+
+.context-picker-left,
+.context-picker-right {
+  display: inline-flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 2px;
+}
+
+.context-picker-right {
+  margin-left: auto;
 }
 
 .worktree-picker-wrap {
