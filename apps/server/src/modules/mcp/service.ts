@@ -66,6 +66,11 @@ export interface McpServerInput {
   headers?: Record<string, string>;
 }
 
+export interface GatewayAuthConfig {
+  enabled: boolean;
+  token: string;
+}
+
 interface GatewayConfig {
   enabled: boolean;
   autoSyncAgents: boolean;
@@ -195,6 +200,19 @@ export class McpService {
     return { token: this.cipher.decrypt(cfg.tokenEnc) };
   }
 
+  getGatewayAuthConfig(): GatewayAuthConfig {
+    const cfg = this.getGatewayConfig();
+    let token = "";
+    if (cfg.tokenEnc) {
+      try {
+        token = this.cipher.decrypt(cfg.tokenEnc);
+      } catch {
+        token = "";
+      }
+    }
+    return { enabled: cfg.enabled, token };
+  }
+
   rotateGatewayToken(): { token: string; tokenMasked: string } {
     const cfg = this.getGatewayConfig();
     const token = `mcp_${randomBytes(24).toString("hex")}`;
@@ -234,13 +252,17 @@ export class McpService {
         const cfg = cfgMap.get(t.name);
         const alias = cfg?.alias || "";
         return {
+          name: alias || t.name,
           rawName: t.name,
-          exposedName: alias || t.name,
-          description: cfg?.customDescription || t.description,
-          enabled: cfg ? cfg.enabled : true,
           alias: alias || undefined,
+          description: cfg?.customDescription || t.description,
+          rawDescription: t.description,
           customDescription: cfg?.customDescription || undefined,
           inputSchema: t.inputSchema,
+          readOnly: false,
+          enabled: cfg ? cfg.enabled : true,
+          serverSlug: provider.slug,
+          kind: "builtin",
         };
       });
       builtinDtos.push({
@@ -251,6 +273,8 @@ export class McpService {
         description: provider.description,
         transport: "http",
         enabled: true,
+        hasEnvSecrets: false,
+        hasHeaderSecrets: false,
         status: "connected",
         tools,
         toolCount: tools.length,
@@ -274,9 +298,9 @@ export class McpService {
         if (!tool.enabled) continue;
         out.push({
           serverSlug: srv.slug,
-          kind: srv.kind,
+          kind: srv.kind === "builtin" ? "builtin" : "external",
           rawName: tool.rawName,
-          exposedName: tool.exposedName || tool.rawName,
+          exposedName: tool.name || tool.rawName,
           description: tool.description || "",
           inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {
             type: "object",
@@ -346,7 +370,7 @@ export class McpService {
   }
 
   getAcpMcpServers(baseUrl: string): AcpMcpServerSpec[] {
-    const cfg = this.getGatewayConfig();
+    const cfg = this.getGatewayAuthConfig();
     if (!cfg.enabled) return [];
     const tools = this.getEnabledTools();
     if (tools.length === 0) return [];
@@ -530,7 +554,8 @@ export class McpService {
     input: { rawName: string; enabled?: boolean; alias?: string; description?: string },
   ): McpServerDto | null {
     const srv = this.appDb.db.select().from(mcpServers).where(eq(mcpServers.slug, slug)).get();
-    if (!srv) return null;
+    const isBuiltin = !srv && this.platformProviders.has(slug);
+    if (!srv && !isBuiltin) return null;
 
     const existing = this.appDb.db
       .select()
@@ -562,7 +587,8 @@ export class McpService {
         .run();
     }
 
-    return this.toDto(srv);
+    if (srv) return this.toDto(srv);
+    return this.listServers().find((s) => s.slug === slug) ?? null;
   }
 
   private toDto(r: typeof mcpServers.$inferSelect): McpServerDto {

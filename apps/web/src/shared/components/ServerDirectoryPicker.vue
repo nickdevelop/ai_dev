@@ -39,10 +39,10 @@ async function load(path?: string) {
   loading.value = true
   try {
     const res = await browseDirectories(path)
-    currentPath.value = res.current
-    parentPath.value = res.parent
+    currentPath.value = res.currentPath
+    parentPath.value = res.parentPath
     entries.value = res.entries
-    selectedPath.value = res.current
+    selectedPath.value = res.currentPath
   } catch (err: any) {
     // Keep whatever is on screen: a failed descent must not blank the list the
     // user was reading. The failure is reported once, as a light toast.

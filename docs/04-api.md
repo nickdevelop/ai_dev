@@ -2,7 +2,7 @@
 
 > **基础路径**：`/api`  
 > **数据格式**：`application/json; charset=utf-8`（SSE 接口为 `text/event-stream`，文件上传为 `multipart/form-data`，原始文件/下载为二进制流）  
-> **更新日期**：2026-12-22
+> **更新日期**：2026-12-23
 
 ---
 
@@ -16,8 +16,12 @@
 ### 1.2 统一错误响应
 ```json
 {
-  "code": "invalid_argument | unauthorized | forbidden | not_found | conflict | internal_error",
-  "detail": "人类可读的错误说明"
+  "code": "invalid_request | unauthorized | csrf_mismatch | not_found | conflict | server_error",
+  "detail": "人类可读的错误说明",
+  "error": {
+    "code": "...",
+    "message": "..."
+  }
 }
 ```
 常用状态码：`200 OK`、`201 Created`、`204 No Content`、`400 Bad Request`、`401 Unauthorized`、`403 Forbidden`（CSRF 失败）、`404 Not Found`、`409 Conflict`、`500 Internal Server Error`。
@@ -215,4 +219,17 @@
 | `GET` / `PUT` | `/api/settings/agent-general` | 读取 / 更新全局 Agent 规则（`AGENTS.md`） |
 | `GET` / `DELETE` | `/api/settings/agent-data/sessions` | 查看 / 清理内置 Agent 会话数据（支持按 `:id` 单删或全清） |
 
-> 注：后端仍兼容保留 `/api/settings/engines*` 历史端点以防旧脚本调用，但前端设置中心已完全移除「引擎与插件」入口。
+> 注：后端仍兼容保留 `/api/settings/engines*` 历史端点（已标记 `@deprecated`）以防旧脚本调用，但前端设置中心已完全移除「引擎与插件」入口。
+
+---
+
+## 11. 组织能力、自动化与统一 MCP 网关
+
+| 模块 | 挂载前缀 | 核心能力 |
+| :--- | :--- | :--- |
+| **知识库** | `/api/knowledge` | 知识库 CRUD、目录树、Markdown 文档读写/移动/重命名、收件箱建议 |
+| **长期记忆** | `/api/memories`, `/api/settings/memory` | 记忆 CRUD、混合检索（向量 + 词法）、Embedding 重建索引、召回策略配置 |
+| **AI 员工与团队** | `/api/roles`, `/api/groups` | 角色定义、团队成员编排、协同会话创建、Flow 运行控制与消息流 |
+| **定时任务** | `/api/tasks` | 任务 CRUD、单次/Cron 定时触发、运行记录查询（`/api/tasks/:id/runs`） |
+| **渠道机器人** | `/api/bot` | 渠道描述符、配置启停、扫码登录状态、上下文重置 |
+| **MCP 网关** | `/mcp` | JSON-RPC 2.0 Streamable HTTP 网关（需携带 `Authorization: Bearer <gatewayToken>`） |

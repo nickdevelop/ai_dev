@@ -1,5 +1,12 @@
+import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import type { McpService } from "./service.ts";
+
+function tokensEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -24,7 +31,7 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
   const app = new Hono();
 
   app.all("/", async (c) => {
-    const cfg = mcp.getGatewayConfig();
+    const cfg = mcp.getGatewayAuthConfig();
     if (!cfg.enabled) {
       return c.json(rpcError(null, -32000, "Platform MCP gateway is disabled"), 503);
     }
@@ -33,7 +40,7 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
     if (cfg.token) {
       const authHeader = c.req.header("Authorization") ?? "";
       const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-      if (token !== cfg.token) {
+      if (!token || !tokensEqual(token, cfg.token)) {
         return c.json(rpcError(null, -32001, "Unauthorized MCP gateway token"), 401);
       }
     }

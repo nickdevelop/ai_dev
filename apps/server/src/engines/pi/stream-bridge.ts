@@ -8,8 +8,10 @@ import {
   type Message,
   type Model,
   type SimpleStreamOptions,
+  type SystemMessage,
   type TextContent,
   type ThinkingContent,
+  type Tool,
   type ToolCall,
   type TranscriptContext,
   type Usage,
@@ -157,6 +159,125 @@ export function buildPiModel(resolved: ResolvedProviderConfig): Model<any> {
   } as Model<any>;
 }
 
+export interface LlmCompletionTool {
+  type?: string;
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+export interface LlmCompletionDelta {
+  text?: string;
+  reasoning?: string;
+  toolCalls?: Array<{ id: string; name: string; arguments: string }>;
+}
+
+/**
+ * High-level single-turn streaming completion built atop `createProviderStreamFn`.
+ * Shared by orchestrator flows and non-agent LLM callers so OpenAI-compatible
+ * and Anthropic protocols share one SSE bridge.
+ */
+export async function streamLlmCompletion(
+  opts: {
+    baseUrl: string;
+    apiKey: string;
+    modelId: string;
+    providerType?: "openai-compatible" | "anthropic" | "google";
+    messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+    tools?: LlmCompletionTool[];
+    signal?: AbortSignal;
+    fetcher?: typeof fetch;
+  },
+  onDelta: (delta: LlmCompletionDelta) => void,
+): Promise<void> {
+  const providerType = opts.providerType ?? "openai-compatible";
+  const resolved: ResolvedProviderConfig = {
+    provider: {
+      id: "flow",
+      name: providerType,
+      providerType,
+      baseUrl: opts.baseUrl.replace(/\/+$/, ""),
+      models: [{ id: opts.modelId, name: opts.modelId, reasoning: true, contextWindow: 128_000, maxTokens: 8192 }],
+      isDefault: true,
+      apiKeyMasked: opts.apiKey ? "****" : "",
+      updatedAt: 0,
+    },
+    apiKey: opts.apiKey,
+    modelId: opts.modelId,
+  };
+
+  const now = Date.now();
+  const sysContent = opts.messages
+    .filter((m) => m.role === "system" && m.content)
+    .map((m) => m.content)
+    .join("\n\n");
+
+  const toolsAdded: Tool[] | undefined =
+    opts.tools && opts.tools.length > 0
+      ? opts.tools.map((t) => ({
+          name: t.function.name,
+          description: t.function.description ?? "",
+          parameters: (t.function.parameters ?? { type: "object", properties: {} }) as Tool["parameters"],
+        }))
+      : undefined;
+
+  const transcript: Message[] = [];
+  if (sysContent || toolsAdded) {
+    const sysMsg: SystemMessage = {
+      role: "system",
+      content: sysContent,
+      ...(toolsAdded ? { toolsAdded } : {}),
+      timestamp: now,
+    };
+    transcript.push(sysMsg);
+  }
+
+  for (const m of opts.messages) {
+    if (m.role === "system") continue;
+    if (m.role === "user") {
+      transcript.push({ role: "user", content: m.content, timestamp: now });
+    } else {
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: m.content }],
+        api: providerType === "anthropic" ? "anthropic-messages" : "openai-completions",
+        provider: providerType,
+        model: opts.modelId,
+        usage: emptyUsage(),
+        stopReason: "stop",
+        timestamp: now,
+      });
+    }
+  }
+
+  const model = buildPiModel(resolved);
+  const streamFn = createProviderStreamFn(resolved, opts.fetcher);
+  const eventStream = await streamFn(model, { messages: transcript } as TranscriptContext, { signal: opts.signal });
+
+  for await (const ev of eventStream) {
+    if (ev.type === "thinking_delta" && ev.delta) {
+      onDelta({ reasoning: ev.delta });
+    } else if (ev.type === "text_delta" && ev.delta) {
+      onDelta({ text: ev.delta });
+    } else if (ev.type === "done") {
+      const toolCalls = ev.message.content
+        .filter((b: AssistantMessage["content"][number]): b is ToolCall => b.type === "toolCall")
+        .map((tc: ToolCall) => ({
+          id: tc.id,
+          name: tc.name,
+          arguments: JSON.stringify(tc.arguments ?? {}),
+        }));
+      if (toolCalls.length > 0) {
+        onDelta({ toolCalls });
+      }
+    } else if (ev.type === "error") {
+      throw new Error(ev.error.errorMessage || "LLM stream failed");
+    }
+  }
+}
+
 /**
  * Bridges ConfigService ModelProvider (OpenAI / OpenAI-compatible / Anthropic / Google)
  * to pi-agent-core's StreamFn contract using native fetch SSE streaming.
@@ -230,12 +351,17 @@ async function streamOpenAiCompatible(
     }));
   }
 
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "text/event-stream",
+  };
+  if (resolved.apiKey) {
+    headers.authorization = `Bearer ${resolved.apiKey}`;
+  }
+
   const res = await fetcher(`${resolved.provider.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${resolved.apiKey}`,
-    },
+    headers,
     body: JSON.stringify(body),
     signal,
   });

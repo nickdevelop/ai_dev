@@ -1,7 +1,7 @@
 # 后端开发规范
 
-> **技术栈**：Bun `1.5+` + TypeScript `5.9` + Hono `5.0` + Drizzle ORM `0.45` + `bun:sqlite` + Zod `3.25`  
-> **更新日期**：2026-12-22
+> **技术栈**：Bun `1.5+`（兼容 Electron 内置 Node.js 22+）+ TypeScript `5.9` + Hono `5.0` + Drizzle ORM `0.45` + `node:sqlite` + Zod `3.25`  
+> **更新日期**：2026-12-23
 
 ---
 
@@ -9,13 +9,13 @@
 
 ### 1.1 零原生插件门禁（Zero `.node` / `.wasm`）
 `apps/server` 必须可被 `bun build --compile` 交叉编译为 `linux-x64`、`linux-arm64`、`windows-x64` 零依赖单文件可执行程序：
-- **禁止**在 `apps/server` 或 `packages/shared` 中引入任何携带 `.node` 原生模块或 `.wasm` 运行时二进制的依赖（例如 `better-sqlite3`、`bcrypt`、`@earendil-works/pi-coding-agent` 等）。
-- 优先使用 Bun 内置能力与 Node 标准库：
-  - SQLite -> `bun:sqlite`
-  - 密码哈希 -> `Bun.password`（Argon2id）
+- **禁止**在 `apps/server` 或 `packages/shared` 中引入任何必需的 `.node` 原生模块或 `.wasm` 运行时二进制依赖（例如 `better-sqlite3`、`bcrypt`、`@earendil-works/pi-coding-agent` 等）。
+- 优先使用 Bun/Node 内置能力与兼容层（`infra/runtime.ts`）：
+  - SQLite -> `node:sqlite`（`DatabaseSync`）
+  - 密码哈希 -> `Bun.password`（Argon2id，Electron Node 下使用 `node:crypto` `scrypt`）
   - 加密解密 -> `node:crypto`（AES-256-GCM）
-  - 子进程管理 -> `Bun.spawn` + `infra/process-tree.ts`
-- `scripts/build.ts` 的 Gate 1 会在每次构建前自动扫描 `node_modules`，违反门禁将直接失败。
+  - 子进程管理 -> `spawnCompat` + `infra/process-tree.ts`
+- `scripts/build.ts` 的 Gate 1（原生依赖扫描）与 Gate 2（`bun run typecheck`）会在每次构建前自动执行，违反门禁将直接失败。
 
 ### 1.2 应用可测试与无全局状态
 - 所有依赖实例化必须收口在 `apps/server/src/app.ts` 的 `createApp(options)` 中，禁止模块顶层隐式打开数据库或绑定端口。

@@ -42,6 +42,7 @@ export interface TaskRunDto {
 export class TaskService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private runningTaskIds = new Set<number>();
+  private shutdownController = new AbortController();
 
   constructor(
     private readonly appDb: AppDb,
@@ -59,11 +60,35 @@ export class TaskService {
     }
   }
 
+  reconcileOrphans(): number {
+    const now = new Date().toISOString();
+    const staleRuns = this.appDb.db
+      .select()
+      .from(taskRuns)
+      .where(eq(taskRuns.status, "running"))
+      .all();
+    for (const r of staleRuns) {
+      this.appDb.db
+        .update(taskRuns)
+        .set({ status: "failed", error: "interrupted", finishedAt: now })
+        .where(eq(taskRuns.id, r.id))
+        .run();
+      this.appDb.db
+        .update(tasks)
+        .set({ lastRunStatus: "failed", updatedAt: now })
+        .where(eq(tasks.id, r.taskId))
+        .run();
+    }
+    return staleRuns.length;
+  }
+
   stopScheduler(): void {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
+    this.shutdownController.abort();
+    this.shutdownController = new AbortController();
   }
 
   private async tickScheduler(): Promise<void> {
@@ -305,13 +330,13 @@ export class TaskService {
       if (created.messageError) {
         status = "failed";
         errorMsg = created.messageError;
-      } else {
-        status = "success";
       }
     } catch (err) {
       status = "failed";
       errorMsg = err instanceof Error ? err.message : String(err);
-    } finally {
+    }
+
+    if (status === "failed") {
       this.runningTaskIds.delete(id);
     }
 
@@ -356,7 +381,67 @@ export class TaskService {
 
     const dto = this.toRunDto(run);
     this.bus.publish("tasks", String(task.id), "task_run", dto);
+
+    if (status === "running" && sessionId) {
+      void this.trackTaskRun(task.id, task.projectId, run.id, sessionId);
+    }
+
     return dto;
+  }
+
+  private async trackTaskRun(
+    taskId: number,
+    projectId: number,
+    runId: number,
+    sessionId: string,
+  ): Promise<void> {
+    let finalStatus: "success" | "failed" = "failed";
+    let errorMsg = "";
+    try {
+      const res = await this.sessions.waitForTurn(projectId, sessionId, {
+        timeoutMs: 30 * 60_000,
+        autoResolveInteractions: true,
+        signal: this.shutdownController.signal,
+      });
+      finalStatus = res.status === "completed" ? "success" : "failed";
+      if (res.error) errorMsg = res.error;
+    } catch (err) {
+      finalStatus = "failed";
+      errorMsg = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.runningTaskIds.delete(taskId);
+    }
+
+    if (this.shutdownController.signal.aborted) {
+      return;
+    }
+
+    const finishedAt = new Date().toISOString();
+    try {
+      const updated = this.appDb.db
+        .update(taskRuns)
+        .set({
+          status: finalStatus,
+          error: errorMsg,
+          finishedAt,
+        })
+        .where(eq(taskRuns.id, runId))
+        .returning()
+        .get();
+      this.appDb.db
+        .update(tasks)
+        .set({
+          lastRunStatus: finalStatus,
+          updatedAt: finishedAt,
+        })
+        .where(eq(tasks.id, taskId))
+        .run();
+      if (updated) {
+        this.bus.publish("tasks", String(taskId), "task_run", this.toRunDto(updated));
+      }
+    } catch {
+      // Ignore DB writes if runtime already closed
+    }
   }
 
   listTaskRuns(taskId: number): TaskRunDto[] {

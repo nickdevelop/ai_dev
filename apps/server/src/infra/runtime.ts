@@ -183,8 +183,11 @@ export function spawnCompat(cmd: string[], opts: CompatSpawnOptions = {}): Compa
   });
 
   const exited = new Promise<number>((resolve) => {
-    child.once("close", (code) => resolve(code ?? 0));
-    child.once("error", () => resolve(1));
+    const emitter = child as unknown as {
+      once: (event: string, listener: (...args: unknown[]) => void) => void;
+    };
+    emitter.once("close", (code: unknown) => resolve(typeof code === "number" ? code : 0));
+    emitter.once("error", () => resolve(1));
   });
 
   const stdin: CompatStdin = {

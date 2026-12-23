@@ -686,7 +686,7 @@ rl.on("line", (line) => {
     const piEngine = new PiEngine({
       dataDir: join(tmpDir, "data"),
       modelConfig: runtime.models,
-      blobs: runtime.blobs,
+      blobs: runtime.appDb.blobs,
       fetcher: fakeFetcher,
     });
 

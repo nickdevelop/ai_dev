@@ -183,6 +183,9 @@ export async function probeAcpModels(
         proc.stdin.end();
       },
     });
+    if (!proc.stdout) {
+      throw new Error(`${backend} ACP stdout pipe unavailable`);
+    }
     const stream = ndJsonStream(writable, proc.stdout);
 
     const client = new ClientApp();

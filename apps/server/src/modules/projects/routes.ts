@@ -97,7 +97,7 @@ export function createProjectRoutes(svc: ProjectService): Hono {
     if (!id) return apiError(c, 400, "invalid_id");
     try {
       const root = svc.resolveWorkspaceDir(id, parseWorktreeId(c.req.query("worktreeId")));
-      const skills = discoverSkills(root, '');
+      const skills = discoverSkills(root, svc.getDataDir());
       return c.json({
         commands: skills.map((s) => ({
           name: s.name,

@@ -435,7 +435,7 @@ export class BotService {
       const created = this.chats.createChat({
         groupId: row.chatGroupId || undefined,
         title: `[渠道] ${row.name}`,
-        modelId: row.modelId || undefined,
+        modelId: row.modelId || 0,
       });
       chatId = created.id;
       this.appDb.db
@@ -445,11 +445,15 @@ export class BotService {
         .run();
     }
 
-    const res = await this.chats.sendMessage(chatId, {
+    const assistantMsg = await this.chats.sendMessageAndWait(chatId, {
       text: msg.text,
       modelId: row.modelId || undefined,
     });
-    const replyText = (res?.assistantMessage?.text || "已收到消息。").slice(0, row.maxReplyLength || 4000);
+    const rawReply =
+      assistantMsg?.status === "failed"
+        ? `处理失败：${assistantMsg.error || "未知错误"}`
+        : assistantMsg?.text?.trim() || "已收到消息。";
+    const replyText = rawReply.slice(0, row.maxReplyLength || 4000);
     await handle.sendText(msg.senderId, replyText);
   }
 

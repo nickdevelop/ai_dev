@@ -48,7 +48,6 @@ import { ProviderSlashSource } from './dropdown/sources/ProviderSlashSource'
 import { WorkspaceFileSource } from './dropdown/sources/WorkspaceFileSource'
 import { PromptMentionSource } from './dropdown/sources/PromptMentionSource'
 import { SessionMentionSource } from './dropdown/sources/SessionMentionSource'
-type KnowledgeDocRef = { id: number; title: string; summary?: string }
 import { buildReferencedSessionTags, resolveSessionMentions } from './sessionMentionResolver'
 import ComposerImageTray from './ComposerImageTray.vue'
 import ChatComposerFrame from './ChatComposerFrame.vue'
@@ -168,7 +167,7 @@ function removeSessionTag(id: string) {
   attachedSessions.value = attachedSessions.value.filter((s) => s.id !== id)
 }
 
-function attachKnowledgeDocTag(doc: KnowledgeDocRef) {
+function attachKnowledgeDocTag(doc: AttachedKnowledgeDocTag) {
   if (attachedKnowledgeDocs.value.some((d) => d.kbSlug === doc.kbSlug && d.path === doc.path)) return
   attachedKnowledgeDocs.value = [...attachedKnowledgeDocs.value, { ...doc }]
 }

@@ -126,6 +126,10 @@ export class ProjectService {
 
   constructor(private appDb: AppDb) {}
 
+  getDataDir(): string {
+    return this.appDb.dataDir;
+  }
+
   listProjects(): ProjectDto[] {
     const rows = this.appDb.db.select().from(projects).all();
     return rows

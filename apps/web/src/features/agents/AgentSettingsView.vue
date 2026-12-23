@@ -647,8 +647,9 @@ function runDiagnostics() {
                 :model-value="agent.permissionMode || agent.permissionModes[0]"
                 @change="(mode: string) => onPermissionModeChange(agent.backend, mode)"
               >
-                <el-option label="需确认（写文件与命令前弹出审批卡片）" value="confirm" />
+                <el-option label="默认（敏感工具或外部操作按需确认）" value="default" />
                 <el-option label="自动放行（所有工具调用直接执行）" value="auto" />
+                <el-option label="完全免审批（跳过权限拦截）" value="bypass" />
               </el-select>
             </label>
             <span class="text-platform-text-muted text-2xs">自下一轮对话开始生效</span>
@@ -735,11 +736,11 @@ function runDiagnostics() {
           >
             <div class="flex items-center justify-between pb-2 border-b border-platform-border/40">
               <div>
-                <strong class="text-xs font-semibold text-platform-text block">DSH 进程空闲断开时间</strong>
-                <span class="text-2xs text-platform-text-muted">设置无会话活跃时共享 dsh 守护进程的自动释放时长</span>
+                <strong class="text-xs font-semibold text-platform-text block">ACP 进程空闲断开时间</strong>
+                <span class="text-2xs text-platform-text-muted">设置无会话活跃时共享 ACP 子进程的自动释放时长（1~240 分钟）</span>
               </div>
               <span v-if="agent.idleTimeoutMinutes !== undefined" class="tabular-nums text-2xs text-platform-text-muted">
-                当前设定：{{ agent.idleTimeoutMinutes < 0 ? '从不断开' : `${agent.idleTimeoutMinutes} 分钟` }}
+                当前设定：{{ agent.idleTimeoutMinutes }} 分钟
               </span>
             </div>
 
@@ -749,7 +750,8 @@ function runDiagnostics() {
                   <label :for="`idle-timeout-input-${agent.backend}`" class="text-platform-text-muted font-medium">空闲断开时长:</label>
                   <el-input-number
                     :id="`idle-timeout-input-${agent.backend}`"
-                    :min="-1"
+                    :min="1"
+                    :max="240"
                     :step="1"
                     :controls="false"
                     size="small"
@@ -758,14 +760,14 @@ function runDiagnostics() {
                     :model-value="idleTimeoutInputs[agent.backend] ?? agent.idleTimeoutMinutes ?? 30"
                     @update:model-value="(val: number | undefined) => (idleTimeoutInputs[agent.backend] = val ?? null)"
                   />
-                  <span class="text-platform-text-muted text-xs">分钟（-1 表示从不断开）</span>
+                  <span class="text-platform-text-muted text-xs">分钟</span>
                 </div>
 
                 <div class="preset-buttons flex items-center gap-1.5">
                   <el-button size="small" plain @click="setIdleTimeoutPreset(agent.backend, 15)">15m</el-button>
                   <el-button size="small" plain @click="setIdleTimeoutPreset(agent.backend, 30)">30m</el-button>
                   <el-button size="small" plain @click="setIdleTimeoutPreset(agent.backend, 60)">60m</el-button>
-                  <el-button size="small" plain @click="setIdleTimeoutPreset(agent.backend, -1)">从不断开</el-button>
+                  <el-button size="small" plain @click="setIdleTimeoutPreset(agent.backend, 120)">120m</el-button>
                 </div>
 
                 <el-button

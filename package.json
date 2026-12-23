@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit -p apps/server/tsconfig.json",
+    "typecheck": "tsc --noEmit -p apps/server/tsconfig.json && bun run --cwd apps/web typecheck && bun run --cwd apps/desktop typecheck",
+    "typecheck:server": "tsc --noEmit -p apps/server/tsconfig.json",
     "build": "bun run scripts/build.ts --target=current",
     "build:all": "bun run scripts/build.ts --target=all",
     "desktop:pack": "bun run --cwd apps/desktop pack",

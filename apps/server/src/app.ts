@@ -98,6 +98,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
 
   const piEngine = new PiEngine({
     dataDir: options.dataDir,
+    appDb,
     modelConfig: models,
     mcp,
     blobs: appDb.blobs,
@@ -112,6 +113,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   flow.reconcileOrphans();
   const groups = new GroupService(appDb, flow, sessions);
   const tasks = new TaskService(appDb, sessions, bus);
+  tasks.reconcileOrphans();
   const bot = new BotService(appDb, cipher, chats, sessions, bus);
   tasks.startScheduler();
 

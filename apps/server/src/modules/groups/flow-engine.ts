@@ -12,6 +12,7 @@ import {
 import type { UnifiedEventBus } from "../events/bus.ts";
 import type { ModelConfigService } from "../models/service.ts";
 import type { CodingSessionService } from "../sessions/service.ts";
+import { streamLlmCompletion } from "../../engines/pi/stream-bridge.ts";
 
 export type FlowRunStatus = "running" | "waiting_user" | "completed" | "failed" | "cancelled";
 export type FlowSenderType = "user" | "orchestrator" | "agent" | "system";
@@ -181,29 +182,6 @@ export function toFlowMessageDto(row: typeof flowMessages.$inferSelect): FlowMes
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
-}
-
-async function* parseSseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let nl: number;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl).replace(/\r$/, "");
-        buf = buf.slice(nl + 1);
-        if (line.startsWith("data:")) {
-          yield line.slice(5).trim();
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 export class FlowEngine {
@@ -517,7 +495,7 @@ export class FlowEngine {
     this.runLocks.set(runId, job);
   }
 
-  private async streamOpenAiCompletion(
+  private async streamLlm(
     opts: {
       baseUrl: string;
       apiKey: string;
@@ -528,72 +506,18 @@ export class FlowEngine {
     },
     onDelta: (delta: { text?: string; reasoning?: string; toolCalls?: ToolCallItem[] }) => void,
   ): Promise<void> {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    };
-    if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
-
-    const body: Record<string, unknown> = {
-      model: opts.modelId,
-      messages: opts.messages,
-      stream: true,
-    };
-    if (opts.tools && opts.tools.length > 0) {
-      body.tools = opts.tools;
-    }
-
-    const res = await this.fetcher(`${opts.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: opts.signal,
-    });
-    if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`LLM HTTP ${res.status}: ${errText || res.statusText}`);
-    }
-
-    const toolSlots = new Map<number, { id: string; name: string; args: string }>();
-
-    for await (const data of parseSseData(res.body)) {
-      if (!data || data === "[DONE]") break;
-      let parsed: any;
-      try {
-        parsed = JSON.parse(data);
-      } catch {
-        continue;
-      }
-      const delta = parsed.choices?.[0]?.delta;
-      if (!delta) continue;
-
-      if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
-        onDelta({ reasoning: delta.reasoning_content });
-      }
-      if (typeof delta.content === "string" && delta.content) {
-        onDelta({ text: delta.content });
-      }
-      if (Array.isArray(delta.tool_calls)) {
-        for (const tc of delta.tool_calls) {
-          const idx = typeof tc.index === "number" ? tc.index : 0;
-          let slot = toolSlots.get(idx);
-          if (!slot) {
-            slot = { id: tc.id || `call_${idx}`, name: "", args: "" };
-            toolSlots.set(idx, slot);
-          }
-          if (tc.id) slot.id = tc.id;
-          if (tc.function?.name) slot.name += tc.function.name;
-          if (typeof tc.function?.arguments === "string") slot.args += tc.function.arguments;
-        }
-      }
-    }
-
-    if (toolSlots.size > 0) {
-      const toolCalls = Array.from(toolSlots.entries())
-        .sort((a, b) => a[0] - b[0])
-        .map(([, slot]) => ({ id: slot.id, name: slot.name, arguments: slot.args }));
-      onDelta({ toolCalls });
-    }
+    await streamLlmCompletion(
+      {
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+        modelId: opts.modelId,
+        messages: opts.messages,
+        tools: opts.tools,
+        signal: opts.signal,
+        fetcher: this.fetcher,
+      },
+      onDelta,
+    );
   }
 
   private async executeLoop(runId: number, signal: AbortSignal): Promise<void> {
@@ -777,7 +701,7 @@ ${roleDescriptions.join("\n")}
     const receivedToolCalls: ToolCallItem[] = [];
 
     try {
-      await this.streamOpenAiCompletion(
+      await this.streamLlm(
         {
           baseUrl: resolved.baseUrl,
           apiKey: resolved.apiKey,
@@ -953,7 +877,7 @@ ${roleDescriptions.join("\n")}
       let contentBuf = "";
       let reasoningBuf = "";
       try {
-        await this.streamOpenAiCompletion(
+        await this.streamLlm(
           {
             baseUrl: resolved.baseUrl,
             apiKey: resolved.apiKey,

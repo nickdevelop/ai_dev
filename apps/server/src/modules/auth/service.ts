@@ -20,7 +20,6 @@ export interface AuthStatus {
 
 export class AuthService {
   private sessions = new Map<string, AuthSession>();
-  private anonCsrfTokens = new Set<string>();
   private envPassword: string;
 
   constructor(private appDb: AppDb, envPassword?: string) {
@@ -85,13 +84,7 @@ export class AuthService {
   }
 
   issueAnonCsrf(): string {
-    const token = randomBytes(24).toString("hex");
-    this.anonCsrfTokens.add(token);
-    if (this.anonCsrfTokens.size > 1000) {
-      const first = this.anonCsrfTokens.values().next().value;
-      if (first) this.anonCsrfTokens.delete(first);
-    }
-    return token;
+    return randomBytes(24).toString("hex");
   }
 
   getSession(sessionId?: string | null): AuthSession | null {

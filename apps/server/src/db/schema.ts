@@ -118,6 +118,18 @@ export const sessionEvents = sqliteTable("session_events", {
   createdAt: text("created_at").notNull(),
 });
 
+export const piSessionEntries = sqliteTable("pi_session_entries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => sessions.id, { onDelete: "cascade" }),
+  sequence: integer("sequence").notNull(),
+  entryType: text("entry_type").notNull(),
+  entryId: text("entry_id").notNull().default(""),
+  payloadJson: text("payload_json").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 export const chatGroups = sqliteTable("chat_groups", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),

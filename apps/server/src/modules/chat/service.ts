@@ -81,6 +81,7 @@ export interface ChatMessageDto {
 
 export class PureChatService {
   private runningChats = new Map<number, AbortController>();
+  private runningTurnPromises = new Map<number, Promise<ChatMessageDto | null>>();
 
   constructor(
     private appDb: AppDb,
@@ -464,10 +465,11 @@ export class PureChatService {
     };
   }
 
-  createChat(input: { groupId?: number; modelId: number; text: string; images?: unknown[] }): ChatDto {
+  createChat(input: { groupId?: number; modelId: number; title?: string; text?: string; images?: unknown[] }): ChatDto {
     const now = new Date().toISOString();
     const resolved = this.modelConfig.resolveModel(input.modelId);
-    const title = input.text.trim().slice(0, 48) || "新对话";
+    const trimmedText = (input.text ?? "").trim();
+    const title = input.title?.trim() || trimmedText.slice(0, 48) || "新对话";
     const row = this.appDb.db
       .insert(chats)
       .values({
@@ -482,11 +484,13 @@ export class PureChatService {
       .returning()
       .get();
 
-    this.sendMessage(row.id, {
-      modelId: row.modelId,
-      text: input.text,
-      images: input.images,
-    });
+    if (trimmedText || (input.images && input.images.length > 0)) {
+      this.sendMessage(row.id, {
+        modelId: row.modelId,
+        text: input.text ?? "",
+        images: input.images,
+      });
+    }
 
     return this.getChat(row.id) ?? this.toChatDto(row);
   }
@@ -626,7 +630,7 @@ export class PureChatService {
       if (grp?.systemPrompt) systemPrompt = grp.systemPrompt;
     }
 
-    void this.runAssistantTurn(
+    const turnPromise = this.runAssistantTurn(
       chatId,
       chatRow.groupId ?? null,
       assistantMsg.id,
@@ -636,8 +640,20 @@ export class PureChatService {
       history,
       abort.signal,
     );
+    this.runningTurnPromises.set(chatId, turnPromise);
 
     return this.getChat(chatId);
+  }
+
+  async sendMessageAndWait(
+    chatId: number,
+    input: { modelId?: number; text: string; images?: unknown[] },
+  ): Promise<ChatMessageDto | null> {
+    const started = this.sendMessage(chatId, input);
+    if (!started) return null;
+    const pending = this.runningTurnPromises.get(chatId);
+    if (!pending) return null;
+    return await pending;
   }
 
   private async runAssistantTurn(
@@ -649,8 +665,9 @@ export class PureChatService {
     systemPrompt: string,
     history: PiHistoryMessage[],
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<ChatMessageDto | null> {
     let outcome: "completed" | "cancelled" | "failed" = "completed";
+    let finalDto: ChatMessageDto | null = null;
     try {
       const groupRow = groupId
         ? this.appDb.db.select().from(chatGroups).where(eq(chatGroups.id, groupId)).get()
@@ -711,11 +728,12 @@ export class PureChatService {
         .returning()
         .get();
 
+      finalDto = this.toMessageDto(updated);
       this.emitChatEvent(chatId, "message_update", {
         chatId,
         timestamp: now,
         type: "message_update",
-        message: this.toMessageDto(updated),
+        message: finalDto,
       });
     } catch (err) {
       const now = new Date().toISOString();
@@ -732,14 +750,16 @@ export class PureChatService {
         .returning()
         .get();
 
+      finalDto = this.toMessageDto(updated);
       this.emitChatEvent(chatId, "message_update", {
         chatId,
         timestamp: now,
         type: "message_update",
-        message: this.toMessageDto(updated),
+        message: finalDto,
       });
     } finally {
       this.runningChats.delete(chatId);
+      this.runningTurnPromises.delete(chatId);
       const now = new Date().toISOString();
       this.appDb.db.update(chats).set({ updatedAt: now }).where(eq(chats.id, chatId)).run();
       this.emitChatEvent(chatId, "turn", {
@@ -749,6 +769,7 @@ export class PureChatService {
         turn: { phase: "ended", outcome },
       });
     }
+    return finalDto;
   }
 
   regenerate(chatId: number): ChatDto | null {

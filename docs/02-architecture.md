@@ -1,7 +1,7 @@
 # 项目架构文档
 
 > **版本**：v2.0（Bun Workspaces Monorepo）  
-> **更新日期**：2026-12-22
+> **更新日期**：2026-12-23
 
 ---
 
@@ -25,7 +25,7 @@ flowchart TB
   subgraph Server["统一后端服务 (apps/server — Bun + Hono)"]
     Static["静态资产托管 & SPA Fallback"]
     AuthMW["Auth & CSRF 中间件"]
-    Modules["业务模块层 (12 个领域模块)"]
+    Modules["业务模块层 (16 个领域模块)"]
     EventBus["UnifiedEventBus (单连接多频道 SSE)"]
     subgraph Engines["双 AI 执行引擎"]
       PiEngine["PiEngine (Pi SDK: pi-code / pi-chat)"]
@@ -82,17 +82,19 @@ flowchart TB
    - 解析 CLI 参数（`--host`、`--port`、`--data-dir`、`--web-dist`、`--self-test`）与环境变量（`HOST`、`PORT`、`DATA_DIR`、`WEB_DIST_DIR`、`ADMIN_PASSWORD`、`MASTER_KEY`）。
    - 自动探测静态前端目录 `web/dist/index.html`；启动 `Bun.serve`（`idleTimeout: 255` 适配长连接 SSE）并注册 `SIGINT`/`SIGTERM` 优雅退出。
 2. **应用装配层（`src/app.ts`）**
-   - `createApp(options)` 统一实例化 `AppDb`、`SecretCipher`、`AuthService`、`UnifiedEventBus`、`InteractionCoordinator`、`PiEngine` 及所有领域 Service，挂载 CORS、健康检查、认证中间件、12 组业务路由与 SPA Fallback。
+   - `createApp(options)` 统一实例化 `AppDb`、`SecretCipher`、`AuthService`、`UnifiedEventBus`、`InteractionCoordinator`、`PiEngine` 及所有领域 Service，挂载 CORS、健康检查、认证中间件、全量业务路由（含 `/mcp` Gateway）与 SPA Fallback。
    - 该函数完全无全局副作用，可直接被集成测试复用（支持注入 `customStreamFn` 与 `fetcher`）。
 3. **领域模块层（`src/modules/*`）**
    - 每个业务域以 `routes.ts`（HTTP 路由与参数校验）+ `service.ts`（业务逻辑与数据访问）组织：
-     - `auth`、`events`、`models`、`agents`、`projects`、`sessions`、`chat`、`mcp`、`prompts`、`settings`。
+     - 核心工作台：`auth`、`events`、`models`、`agents`、`projects`、`sessions`、`chat`、`mcp`、`prompts`、`settings`。
+     - 组织与自动化：`knowledge`、`memory`、`roles`、`groups`（含 `FlowEngine`）、`tasks`（含 `croner` 调度）、`bot`（微信渠道适配器）。
 4. **AI 引擎层（`src/engines/*`）**
    - **`engines/pi/`**：封装 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai`，负责模型解析、SSE 流桥接（`stream-bridge.ts`）、默认系统提示词（`system-prompt.ts`）、默认 4 工具（`tools.ts`）与 `AGENTS.md` / `Skills` 发现（`skills.ts`）。
    - **`engines/acp/`**：封装外部 ACP CLI 进程管理（`adapters.ts`、`engine.ts`）、模型探测同步（`models.ts`）以及权限/表单人机交互协调器（`elicitation.ts`）。
 5. **基础设施与存储层（`src/db/`, `src/infra/`）**
-   - `db/index.ts` + `db/schema.ts`：Bun 原生 `bun:sqlite`（WAL 模式 + 外键开启）+ Drizzle ORM。
+   - `db/index.ts` + `db/schema.ts`：统一内置 `node:sqlite`（WAL 模式 + 外键开启，兼容 Bun 1.5+ 与 Electron Node 22+）+ Drizzle ORM。
    - `db/blobs.ts`：大内容 Blob 落盘存储（`<dataDir>/blobs/`）。
+   - `infra/runtime.ts`：Bun 与 Node/Electron 双运行时兼容层（文件响应、PATH 查找、进程启动、HTTP/SSE 服务、密码哈希）。
    - `infra/crypto.ts`：`SecretCipher`（AES-256-GCM 加密，主密钥存储于 `<dataDir>/master.key` 或环境变量 `MASTER_KEY`）。
    - `infra/fs-guard.ts`：严格的项目路径规范化与目录穿越防护。
    - `infra/process-tree.ts`：跨平台子进程树终止（防止终端/命令超时或中断后残留孤儿进程）。
@@ -116,12 +118,13 @@ flowchart TB
 
 ## 5. 部署与打包架构
 
-### 5.1 零原生插件构建门禁（`scripts/build.ts`）
-构建流水线按 4 个阶段严格执行：
-1. **Gate 1（原生依赖门禁）**：递归扫描 `node_modules`，禁止服务端运行时依赖出现任何 `.node` 或 `.wasm` 文件（前端构建期工具如 Vite/Rolldown/Monaco/Electron 列入显式白名单，不进入后端产物）。
-2. **前端构建**：执行 `vite build` 生成 `apps/web/dist`。
-3. **桌面端编译**：执行 `tsc -p apps/desktop/tsconfig.json` 生成 `apps/desktop/dist`。
-4. **单文件交叉编译**：使用 `bun build --compile --minify` 分别编译 `linux-x64`、`linux-arm64`、`windows-x64` 可执行二进制至 `dist/bin/`。
+### 5.1 零原生插件与类型检查构建门禁（`scripts/build.ts`）
+构建流水线按 5 个阶段严格执行：
+1. **Gate 1（原生依赖门禁）**：递归扫描 `node_modules`，禁止服务端运行时必需依赖出现任何 `.node` 或 `.wasm` 文件（前端/Electron 构建期工具及未加载的可选语音依赖 `silk-wasm` 列入显式白名单，不进入后端必需产物）。
+2. **Gate 2（全工作区类型检查门禁）**：执行 `bun run typecheck`（`server` + `web` + `desktop`）。
+3. **前端构建**：执行 `vite build` 生成 `apps/web/dist`。
+4. **桌面端编译**：执行 `tsc -p apps/desktop/tsconfig.json` 生成 `apps/desktop/dist` 并打包精简服务端 `apps/desktop/dist/server.mjs`。
+5. **单文件交叉编译**：使用 `bun build --compile --minify` 分别编译 `linux-x64`、`linux-arm64`、`windows-x64` 可执行二进制至 `dist/bin/`。
 
 ### 5.2 独立发布包结构（`scripts/release.ts`）
 每个目标平台生成自包含目录 `dist/release/dev-platform-<target>/`：

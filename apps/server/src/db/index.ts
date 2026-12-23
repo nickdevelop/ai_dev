@@ -137,6 +137,17 @@ CREATE TABLE IF NOT EXISTS session_events (
 );
 CREATE INDEX IF NOT EXISTS idx_session_events_sid_seq ON session_events(session_id, sequence);
 
+CREATE TABLE IF NOT EXISTS pi_session_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL,
+  entry_type TEXT NOT NULL,
+  entry_id TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pi_session_entries_sid_seq ON pi_session_entries(session_id, sequence);
+
 CREATE TABLE IF NOT EXISTS chat_groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -461,17 +472,19 @@ export function createAppDb(dataDir: string): AppDb {
   }
 
   const wrapStmt = (sql: string) => {
-    const stmt = raw.prepare(sql);
+    const stmt = raw.prepare(sql) as ReturnType<DatabaseSync["prepare"]> & {
+      setReturnArrays?: (enabled: boolean) => void;
+    };
     return {
       get: (...params: unknown[]) => (stmt.get(...(params as [])) as never) ?? null,
       all: (...params: unknown[]) => stmt.all(...(params as [])) as never[],
       run: (...params: unknown[]) => stmt.run(...(params as [])),
       values: (...params: unknown[]) => {
-        stmt.setReturnArrays(true);
+        stmt.setReturnArrays?.(true);
         try {
           return stmt.all(...(params as [])) as unknown[][];
         } finally {
-          stmt.setReturnArrays(false);
+          stmt.setReturnArrays?.(false);
         }
       },
     };

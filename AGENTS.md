@@ -9,10 +9,10 @@
 `dev_platform` 是全栈 TypeScript 研发工作台（从原 Go + Vue 3 + Electron 架构迁移至 **Bun Workspaces Monorepo**），同时支持**独立服务端部署**与 **Electron 桌面端托管本地服务**，并支持跨平台单文件二进制发布（`linux-x64`、`linux-arm64`、`windows-x64`）。
 
 ### 核心技术栈
-- **运行时与包管理**：Bun `1.5+`（内置 `bun:sqlite`、`Bun.serve`、`Bun.spawn`、`Bun.password`、`bun build --compile`）
-- **后端（`apps/server`）**：Hono `5.x` + Drizzle ORM `0.45.x` + SQLite WAL + Zod `3.25.x`
+- **运行时与包管理**：Bun `1.5+`（内置 `Bun.serve`、`Bun.spawn`、`Bun.password`、`bun build --compile`），并兼容 Electron 内置 Node.js 22+ 运行时（`ELECTRON_RUN_AS_NODE=1`）
+- **后端（`apps/server`）**：Hono `5.x` + Drizzle ORM `0.45.x` + `node:sqlite`（SQLite WAL）+ Zod `3.25.x` + `croner` + `@tencent-weclaw/weclaw-channel-sdk`
 - **AI 引擎（`apps/server/src/engines/`）**：
-  - 内置引擎（`builtin`）：`@earendil-works/pi-agent-core@1.11.0` + `@earendil-works/pi-ai@1.11.0` + `@earendil-works/pi-mcp@1.11.0`
+  - 内置引擎（`builtin`）：`@earendil-works/pi-coding-agent@1.11.0`（`pi-code` 原生 `createAgentSession`）+ `@earendil-works/pi-agent-core@1.11.0` + `@earendil-works/pi-ai@1.11.0` + `@earendil-works/pi-mcp@1.11.0`
   - 外部 Agent 引擎（`opencode` / `agy`）：`@agentclientprotocol/sdk@2.15.0`（ACP NDJSON over stdio）
 - **前端（`apps/web`）**：Vue `3.5` + TypeScript `5.9` + Vite `8` + Pinia `4` + Vue Router `5` + Element Plus `2.14` + Tailwind CSS `3.4` + Monaco Editor `0.58`
 - **桌面端（`apps/desktop`）**：Electron `34.3`
@@ -41,15 +41,16 @@
 
 ## 2. 不可违背的架构红线（Hard Invariants）
 
-1. **后端零原生插件门禁（Zero `.node` / `.wasm`）**
-   - `apps/server` 运行时依赖中**严禁**引入任何包含 `.node` 或 `.wasm` 的 npm 包（如 `better-sqlite3`、`@earendil-works/pi-coding-agent`（依赖 `quickjs-wasi` / `photon-node`）等）。
-   - `scripts/build.ts` 的 Gate 1 会强制扫描 `node_modules`，一旦命中非白名单 `.node`/`.wasm` 将直接阻断构建。
-   - 数据库必须使用 Bun 内置 `bun:sqlite`，密码哈希使用 `Bun.password`（Argon2id），加密使用 Node 原生 `node:crypto`（AES-256-GCM）。
+1. **零 `.node` 运行时插件门禁 + 受控 `.wasm` 白名单**
+   - `apps/server` 运行时依赖中**严禁**引入任何必需的 `.node` 原生插件（如 `better-sqlite3`）。
+   - `scripts/build.ts` 的 Gate 1 会强制扫描 `node_modules`，一旦命中非白名单 `.node`/`.wasm` 将直接阻断构建；当前显式白名单包括构建期前端/Electron 工具链、文本渠道未加载的 `optionalDependencies`（`silk-wasm`），以及 `@earendil-works/pi-coding-agent` 所需的跨平台 `.wasm`（`quickjs-wasi`、`@silvia-odwyer/photon-node`）与服务端未加载的 `@earendil-works/pi-coding-agent/examples`、`@earendil-works/pi-tui/native`。
+   - Gate 2 会强制执行全工作区 `bun run typecheck`（`server` + `web` + `desktop`）。
+   - 数据库统一使用 Node/Bun 共同内置的 `node:sqlite`（`DatabaseSync`），密码哈希在 Bun 下使用 `Bun.password`（Argon2id）、Electron Node 下使用 `node:crypto` `scrypt`，加密统一使用 `node:crypto`（AES-256-GCM）。
 
-2. **Pi SDK 工具与系统提示词契约**
+2. **Pi SDK 工具、会话与系统提示词契约**
    - `@earendil-works/pi-ai` 的 `SystemMessage` 通过 `toolsAdded` / `toolsRemoved` 与 `sections` 表达工具与系统提示词变更，**绝不能**读取 `msg.tools`。
-   - 在 `apps/server/src/engines/pi/stream-bridge.ts` 中必须通过 `getCurrentSystemPrompt(context.messages)` 与 `getCurrentTools(context.messages)` 提取最终提示词与工具列表。
-   - `pi-code` 模式默认使用 Pi Coding Agent 的默认系统提示词（`apps/server/src/engines/pi/system-prompt.ts`）与默认 4 工具（`read`、`bash`、`edit`、`write`，见 `apps/server/src/engines/pi/tools.ts`）。
+   - 在 `apps/server/src/engines/pi/stream-bridge.ts`（`pi-chat` 与测试 mock `fetcher` 使用）中必须通过 `getCurrentSystemPrompt(context.messages)` 与 `getCurrentTools(context.messages)` 提取最终提示词与工具列表。
+   - `pi-code` 模式直接使用 `@earendil-works/pi-coding-agent` 原生 `createAgentSession`（原生系统提示词、默认 4 工具 `read`/`bash`/`edit`/`write`、`thinkingLevel` 默认 `medium`、`ModelRuntime` + `InMemoryCredentialStore`）；会话真相源通过 `SessionManager.inMemory(..., entries)` 与 `SqlitePiSessionStore` 持久化到 SQLite `pi_session_entries` 表（不写 `~/.pi`），平台内置与聚合 MCP 工具通过 `customTools` 进程内注入。
 
 3. **安全与隔离红线**
    - **密码持久化**：服务端密码使用 Argon2id 哈希持久化存储在 SQLite `app_configs`（`auth.password_hash`），首次访问通过 `/api/auth/setup` 初始化，后续通过 `/api/auth/login` 验证。
@@ -78,7 +79,7 @@ bun install
 # 启动前后端热重载开发环境
 bun run dev
 
-# 后端类型检查
+# 全工作区类型检查（server + web + desktop）
 bun run typecheck
 
 # 运行端到端集成测试（修改后端或引擎后必跑）

@@ -69,7 +69,6 @@ import { ProviderSlashSource as PlatformSlashSource } from './composer/dropdown/
 import { WorkspaceFileSource } from './composer/dropdown/sources/WorkspaceFileSource'
 import { PromptMentionSource } from './composer/dropdown/sources/PromptMentionSource'
 import { SessionMentionSource } from './composer/dropdown/sources/SessionMentionSource'
-type KnowledgeDocRef = { id: number; title: string; summary?: string }
 import { buildReferencedSessionTags, resolveSessionMentions } from './composer/sessionMentionResolver'
 import { getSessionHistory, type ExecutionMode } from '../../api/sessions'
 import type { ImageAttachment } from '../../api/messageTypes'
@@ -234,7 +233,7 @@ function removeSessionTag(id: string) {
   attachedSessions.value = attachedSessions.value.filter((s) => s.id !== id)
 }
 
-function attachKnowledgeDocTag(doc: KnowledgeDocRef) {
+function attachKnowledgeDocTag(doc: AttachedKnowledgeDocTag) {
   if (attachedKnowledgeDocs.value.some((d) => d.kbSlug === doc.kbSlug && d.path === doc.path)) return
   attachedKnowledgeDocs.value = [...attachedKnowledgeDocs.value, { ...doc }]
 }

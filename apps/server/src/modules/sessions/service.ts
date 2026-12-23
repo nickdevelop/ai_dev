@@ -760,7 +760,6 @@ export class CodingSessionService {
           sessionId: sessionRow.id,
           cwd,
           prompt,
-          mcpServers: this.mcp?.getAcpMcpServers(`http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`),
           modelSelector: model || undefined,
           history: historyBefore,
           signal,
@@ -916,7 +915,7 @@ export class CodingSessionService {
   prewarm(projectId: number, body: { backend: string; worktreeId?: number }) {
     const root = this.projectSvc.resolveWorkspaceDir(projectId, body.worktreeId);
     const models = this.agentRegistry.listBackendModels(body.backend).models;
-    const skills = discoverSkills(root, '');
+    const skills = discoverSkills(root, this.appDb.dataDir);
     return {
       supported: true,
       draftId: `draft_${randomUUID().slice(0, 10)}`,

@@ -209,24 +209,54 @@ async function exchange(
   return { status: response.status, payload }
 }
 
-function isErrorResponse(payload: unknown): payload is { error: string; message?: string } {
-  return (
-    typeof payload === 'object' &&
-    payload !== null &&
-    typeof (payload as { error?: unknown }).error === 'string'
-  )
+interface StructuredErrorPayload {
+  code?: unknown
+  detail?: unknown
+  message?: unknown
+  error?: unknown
+}
+
+function extractErrorCode(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const obj = payload as StructuredErrorPayload
+  if (typeof obj.code === 'string' && obj.code.trim() !== '') {
+    return obj.code.trim()
+  }
+  if (typeof obj.error === 'string' && obj.error.trim() !== '') {
+    return obj.error.trim()
+  }
+  if (typeof obj.error === 'object' && obj.error !== null) {
+    const nestedCode = (obj.error as { code?: unknown }).code
+    if (typeof nestedCode === 'string' && nestedCode.trim() !== '') {
+      return nestedCode.trim()
+    }
+  }
+  return undefined
 }
 
 function errorDetail(payload: unknown): string | undefined {
-  if (!isErrorResponse(payload)) return undefined
-  const message = (payload as { message?: unknown }).message
-  return typeof message === 'string' && message.trim() !== '' ? message.trim() : undefined
+  if (typeof payload !== 'object' || payload === null) return undefined
+  const obj = payload as StructuredErrorPayload
+  if (typeof obj.detail === 'string' && obj.detail.trim() !== '') {
+    return obj.detail.trim()
+  }
+  if (typeof obj.message === 'string' && obj.message.trim() !== '') {
+    return obj.message.trim()
+  }
+  if (typeof obj.error === 'object' && obj.error !== null) {
+    const nestedMsg = (obj.error as { message?: unknown }).message
+    if (typeof nestedMsg === 'string' && nestedMsg.trim() !== '') {
+      return nestedMsg.trim()
+    }
+  }
+  return undefined
 }
 
-const csrfRejectionCode = 'invalid_csrf_token'
+const csrfRejectionCodes = new Set(['csrf_mismatch', 'invalid_csrf_token'])
 
 function isCSRFRejection(payload: unknown): boolean {
-  return isErrorResponse(payload) && payload.error === csrfRejectionCode
+  const code = extractErrorCode(payload)
+  return Boolean(code && csrfRejectionCodes.has(code))
 }
 
 interface SendOptions {
@@ -258,11 +288,8 @@ function unwrap<T>(result: ExchangeResult, options: SendOptions): T {
     return payload as T
   }
 
-  const code = isErrorResponse(payload)
-    ? payload.error
-    : status === 401
-      ? 'unauthorized'
-      : 'unknown_error'
+  const code =
+    extractErrorCode(payload) ?? (status === 401 ? 'unauthorized' : 'unknown_error')
   throw new ApiError(status, code, errorDetail(payload))
 }
 
@@ -357,7 +384,7 @@ export async function streamPost(
     } catch {
       // Ignore non-JSON body.
     }
-    const code = isErrorResponse(payload) ? payload.error : 'unknown_error'
+    const code = extractErrorCode(payload) ?? 'unknown_error'
     throw new ApiError(response.status, code, errorDetail(payload))
   }
   return response
@@ -369,6 +396,7 @@ const errorMessages: Record<string, string> = {
   too_many_attempts: '尝试次数过多，请稍后再试。',
   unauthorized: '登录状态已失效，请重新登录。',
   invalid_csrf_token: '请求校验失败，请刷新页面后重试。',
+  csrf_mismatch: '请求校验失败，请刷新页面后重试。',
   invalid_appearance: '外观配置不合法。',
   agent_disabled: '该 Agent 已在平台设置中停用，请先启用。',
   auto_detected: '已自动检测到该 Agent，无需手动填写路径。',

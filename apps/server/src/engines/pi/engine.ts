@@ -1,13 +1,22 @@
+import { join } from "node:path";
 import { Agent, type AgentEvent, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, Message, Model } from "@earendil-works/pi-ai";
+import { type AssistantMessage, InMemoryCredentialStore, type Message, type Model } from "@earendil-works/pi-ai";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  type FileEntry,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import type { BlobStore } from "../../db/blobs.ts";
+import type { AppDb } from "../../db/index.ts";
 import type { McpService } from "../../modules/mcp/service.ts";
 import type { ModelConfigService } from "../../modules/models/service.ts";
 import type { InteractionCoordinator } from "../acp/elicitation.ts";
-import { discoverSkills, loadAgentsInstructions } from "./skills.ts";
+import { SqlitePiSessionStore } from "./session-store.ts";
 import { createProviderStreamFn } from "./stream-bridge.ts";
-import { buildPiSystemPrompt } from "./system-prompt.ts";
-import { createCodingTools } from "./tools.ts";
 
 export interface PiHistoryMessage {
   role: "user" | "assistant";
@@ -68,6 +77,7 @@ export interface PiRunResult {
 
 export interface PiEngineOptions {
   dataDir: string;
+  appDb?: AppDb;
   modelConfig: ModelConfigService;
   mcp?: McpService;
   blobs: BlobStore;
@@ -106,12 +116,52 @@ function toAgentMessages(history: PiHistoryMessage[]): AgentMessage[] {
   return out;
 }
 
-export class PiEngine {
-  constructor(private readonly options: PiEngineOptions) {}
+function inferProviderProtocol(baseUrl: string, serviceName: string): {
+  providerType: "openai-compatible" | "anthropic" | "google";
+  api: "openai-completions" | "anthropic-messages" | "google-generative-ai";
+} {
+  const lowerUrl = baseUrl.toLowerCase();
+  const lowerName = serviceName.toLowerCase();
+  if (lowerUrl.includes("api.anthropic.com") || lowerUrl.includes("/anthropic") || lowerName.includes("anthropic")) {
+    return { providerType: "anthropic", api: "anthropic-messages" };
+  }
+  if (lowerUrl.includes("generativelanguage.googleapis.com") || lowerName.includes("gemini")) {
+    return { providerType: "google", api: "google-generative-ai" };
+  }
+  return { providerType: "openai-compatible", api: "openai-completions" };
+}
 
-  private resolveModelAndStream(selector?: number | string): {
+function getAllFileEntries(sessionManager: SessionManager): FileEntry[] {
+  const header = sessionManager.getHeader();
+  const entries = sessionManager.getEntries();
+  return header ? [header, ...entries] : entries;
+}
+
+function extractToolResultText(result: unknown): string {
+  const res = result as { content?: Array<{ type?: string; text?: string }> } | undefined;
+  if (Array.isArray(res?.content)) {
+    return res.content
+      .filter((c) => c.type === "text" && typeof c.text === "string")
+      .map((c) => c.text)
+      .join("\n");
+  }
+  if (typeof result === "string") return result;
+  return JSON.stringify(result ?? "");
+}
+
+export class PiEngine {
+  private readonly sessionStore?: SqlitePiSessionStore;
+
+  constructor(private readonly options: PiEngineOptions) {
+    if (options.appDb) {
+      this.sessionStore = new SqlitePiSessionStore(options.appDb);
+    }
+  }
+
+  private resolveChatModelAndStream(selector?: number | string): {
     model: Model<any>;
     streamFn: StreamFn;
+    providerType: "openai-compatible" | "anthropic" | "google";
   } {
     if (this.options.customStreamFn) {
       const model: Model<any> = {
@@ -126,7 +176,7 @@ export class PiEngine {
         contextWindow: 128_000,
         maxTokens: 8192,
       } as Model<any>;
-      return { model, streamFn: this.options.customStreamFn };
+      return { model, streamFn: this.options.customStreamFn, providerType: "openai-compatible" };
     }
 
     const cred = this.options.modelConfig.resolveModel(selector);
@@ -134,10 +184,11 @@ export class PiEngine {
       throw new Error("未配置可用模型，请先在「模型管理」中添加并启用模型服务");
     }
 
+    const { providerType, api } = inferProviderProtocol(cred.baseUrl, cred.serviceName);
     const model: Model<any> = {
       id: cred.modelId,
       name: cred.modelName,
-      api: "openai-completions",
+      api,
       provider: cred.serviceName,
       baseUrl: cred.baseUrl,
       reasoning: true,
@@ -152,9 +203,17 @@ export class PiEngine {
         provider: {
           id: String(cred.serviceId),
           name: cred.serviceName,
-          providerType: "openai-compatible",
+          providerType,
           baseUrl: cred.baseUrl,
-          models: [{ id: cred.modelId, name: cred.modelName, reasoning: true, contextWindow: cred.contextTokens || 128000, maxTokens: cred.outputTokens || 8192 }],
+          models: [
+            {
+              id: cred.modelId,
+              name: cred.modelName,
+              reasoning: true,
+              contextWindow: cred.contextTokens || 128_000,
+              maxTokens: cred.outputTokens || 8192,
+            },
+          ],
           isDefault: true,
           apiKeyMasked: cred.apiKey ? "****" : "",
           updatedAt: 0,
@@ -165,16 +224,299 @@ export class PiEngine {
       this.options.fetcher,
     );
 
-    return { model, streamFn };
+    return { model, streamFn, providerType };
+  }
+
+  /**
+   * Build native ToolDefinition[] for enabled platform/MCP tools so pi-coding-agent
+   * invokes them directly in-process (zero MCP loopback overhead) while keeping
+   * a single source of truth shared with the ACP MCP gateway.
+   */
+  private buildCustomTools(req: PiRunRequest): ToolDefinition[] {
+    if (!this.options.mcp) return [];
+    const enabled = this.options.mcp.getEnabledTools(
+      req.enabledMcpServers && req.enabledMcpServers.length > 0
+        ? { allowedServerSlugs: req.enabledMcpServers }
+        : undefined,
+    );
+
+    return enabled.map((t) => ({
+      name: t.exposedName,
+      label: t.exposedName,
+      description: t.description || `Platform/MCP tool (${t.serverSlug})`,
+      promptSnippet: t.description ? t.description.split(/\r?\n/)[0]!.slice(0, 140) : `Tool from ${t.serverSlug}`,
+      parameters: (t.inputSchema ?? { type: "object", properties: {} }) as ToolDefinition["parameters"],
+      execute: async (_toolCallId, params) => {
+        const res = await this.options.mcp!.callTool(t.exposedName, (params ?? {}) as Record<string, unknown>);
+        const text = typeof res === "string" ? res : JSON.stringify(res, null, 2);
+        return {
+          content: [{ type: "text", text }],
+          details: res,
+        };
+      },
+    }));
   }
 
   async runTurn(req: PiRunRequest): Promise<PiRunResult> {
-    const { model, streamFn } = this.resolveModelAndStream(req.modelSelector);
-    const isCodeMode = req.mode === "pi-code";
+    if (req.mode === "pi-code") {
+      return this.runNativeCodeTurn(req);
+    }
+    return this.runChatTurn(req);
+  }
 
-    const baseTools = isCodeMode && req.cwd ? createCodingTools({ projectRoot: req.cwd }) : [];
+  /**
+   * Native @earendil-works/pi-coding-agent execution for `pi-code` mode:
+   * - Native system prompt, default 4 coding tools (read, bash, edit, write),
+   *   thinkingLevel (default medium, clamped to model), streamSimple, and auto-compaction.
+   * - SQLite single-source-of-truth via `SessionManager.inMemory(..., entries)`.
+   * - Platform & aggregated MCP tools injected via `customTools`.
+   */
+  private async runNativeCodeTurn(req: PiRunRequest): Promise<PiRunResult> {
+    const cwd = req.cwd || process.cwd();
+    const agentDir = join(this.options.dataDir, "pi-agent");
+
+    const modelRuntime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsPath: null,
+      refreshOnCreate: false,
+    });
+
+    let selectedModel: Model<any>;
+    let overrideStreamFn: StreamFn | undefined;
+
+    if (this.options.customStreamFn) {
+      const id = typeof req.modelSelector === "string" && req.modelSelector ? req.modelSelector : "test-model";
+      modelRuntime.registerProvider("openai-compatible", {
+        baseUrl: "http://localhost",
+        apiKey: "sk-mock",
+        api: "openai-completions",
+        models: [
+          {
+            id,
+            name: id,
+            reasoning: false,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128_000,
+            maxTokens: 8192,
+          },
+        ],
+      });
+      await modelRuntime.setRuntimeApiKey("openai-compatible", "sk-mock");
+      selectedModel = modelRuntime.getModel("openai-compatible", id) ?? ({
+        id,
+        name: id,
+        api: "openai-completions",
+        provider: "openai-compatible",
+        baseUrl: "http://localhost",
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128_000,
+        maxTokens: 8192,
+      } as Model<any>);
+      overrideStreamFn = this.options.customStreamFn;
+    } else {
+      const cred = this.options.modelConfig.resolveModel(req.modelSelector);
+      if (!cred) {
+        throw new Error("未配置可用模型，请先在「模型管理」中添加并启用模型服务");
+      }
+
+      const { providerType, api } = inferProviderProtocol(cred.baseUrl, cred.serviceName);
+      const providerId = cred.serviceName || `provider-${cred.serviceId}`;
+      const contextWindow = cred.contextTokens || 128_000;
+      const maxTokens = cred.outputTokens || 8192;
+
+      modelRuntime.registerProvider(providerId, {
+        baseUrl: cred.baseUrl,
+        apiKey: cred.apiKey || "sk-placeholder",
+        api,
+        models: [
+          {
+            id: cred.modelId,
+            name: cred.modelName,
+            reasoning: true,
+            input: cred.supportsImage ? ["text", "image"] : ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow,
+            maxTokens,
+          },
+        ],
+      });
+      await modelRuntime.setRuntimeApiKey(providerId, cred.apiKey || "sk-placeholder");
+
+      const resolved = modelRuntime.getModel(providerId, cred.modelId);
+      selectedModel = resolved ?? ({
+        id: cred.modelId,
+        name: cred.modelName,
+        api,
+        provider: providerId,
+        baseUrl: cred.baseUrl,
+        reasoning: true,
+        input: cred.supportsImage ? ["text", "image"] : ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow,
+        maxTokens,
+      } as Model<any>);
+
+      // Preserve injected HTTP fetchers used in integration tests
+      if (this.options.fetcher) {
+        overrideStreamFn = createProviderStreamFn(
+          {
+            provider: {
+              id: String(cred.serviceId),
+              name: providerId,
+              providerType,
+              baseUrl: cred.baseUrl,
+              models: [
+                {
+                  id: cred.modelId,
+                  name: cred.modelName,
+                  reasoning: true,
+                  contextWindow,
+                  maxTokens,
+                },
+              ],
+              isDefault: true,
+              apiKeyMasked: cred.apiKey ? "****" : "",
+              updatedAt: 0,
+            },
+            apiKey: cred.apiKey,
+            modelId: cred.modelId,
+          },
+          this.options.fetcher,
+        );
+      }
+    }
+
+    const savedEntries = this.sessionStore ? this.sessionStore.loadEntries(req.sessionId) : [];
+    const sessionManager = SessionManager.inMemory(
+      cwd,
+      undefined,
+      savedEntries.length > 0 ? savedEntries : undefined,
+    );
+    const initialEntryCount = getAllFileEntries(sessionManager).length;
+
+    const settingsManager = SettingsManager.inMemory({
+      defaultThinkingLevel: "medium",
+    });
+
+    const resourceLoader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      settingsManager,
+      noExtensions: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      additionalSkillPaths: [join(this.options.dataDir, "skills")],
+      appendSystemPrompt: req.systemPrompt?.trim() ? [req.systemPrompt.trim()] : undefined,
+    });
+    await resourceLoader.reload();
+
+    const customTools = this.buildCustomTools(req);
+
+    const { session } = await createAgentSession({
+      cwd,
+      agentDir,
+      modelRuntime,
+      model: selectedModel,
+      settingsManager,
+      sessionManager,
+      resourceLoader,
+      customTools,
+    });
+
+    if (overrideStreamFn) {
+      session.agent.streamFunction = overrideStreamFn;
+    }
+
+    const onAbort = () => {
+      void session.abort();
+    };
+    req.signal.addEventListener("abort", onAbort, { once: true });
+
+    const messageModel = { id: selectedModel.id, provider: String(selectedModel.provider) };
+    let fullText = "";
+    let fullReasoning = "";
+    let pendingThinking = "";
+    let thinkingStartedAt = 0;
+    let lastUsage: PiRunResult["usage"] | undefined;
+
+    const flushThinking = () => {
+      if (!pendingThinking) return;
+      const text = pendingThinking;
+      const durationMs = thinkingStartedAt > 0 ? Math.max(0, Date.now() - thinkingStartedAt) : undefined;
+      pendingThinking = "";
+      thinkingStartedAt = 0;
+      req.onEvent({ type: "thinking", text, final: true, durationMs });
+    };
+
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type === "message_update") {
+        const sub = event.assistantMessageEvent;
+        if (sub.type === "text_delta" && sub.delta) {
+          flushThinking();
+          fullText += sub.delta;
+          req.onEvent({ type: "message", text: sub.delta, final: false, model: messageModel });
+        } else if (sub.type === "thinking_delta" && sub.delta) {
+          if (!thinkingStartedAt) thinkingStartedAt = Date.now();
+          fullReasoning += sub.delta;
+          pendingThinking += sub.delta;
+          req.onEvent({ type: "thinking", text: sub.delta, final: false });
+        } else if (sub.type === "thinking_end") {
+          flushThinking();
+        }
+      } else if (event.type === "tool_execution_start") {
+        flushThinking();
+        req.onEvent({
+          type: "tool_call",
+          callId: event.toolCallId,
+          name: event.toolName,
+          input: event.args,
+        });
+      } else if (event.type === "tool_execution_end") {
+        req.onEvent({
+          type: "tool_result",
+          callId: event.toolCallId,
+          output: extractToolResultText(event.result),
+          isError: Boolean(event.isError),
+        });
+      } else if (event.type === "message_end") {
+        const msg = event.message as AssistantMessage | undefined;
+        if (msg && msg.role === "assistant" && msg.usage) {
+          lastUsage = {
+            input: msg.usage.input ?? 0,
+            output: msg.usage.output ?? 0,
+            cacheRead: msg.usage.cacheRead ?? 0,
+            cacheWrite: msg.usage.cacheWrite ?? 0,
+          };
+        }
+      }
+    });
+
+    try {
+      await session.prompt(req.prompt);
+      flushThinking();
+      req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
+      return { text: fullText, reasoning: fullReasoning, usage: lastUsage };
+    } finally {
+      flushThinking();
+      unsubscribe();
+      req.signal.removeEventListener("abort", onAbort);
+      if (this.sessionStore) {
+        const allEntries = getAllFileEntries(sessionManager);
+        this.sessionStore.syncEntries(req.sessionId, allEntries, initialEntryCount);
+      }
+      session.dispose();
+    }
+  }
+
+  /** Lightweight chat mode (`pi-chat`) with optional MCP tools. */
+  private async runChatTurn(req: PiRunRequest): Promise<PiRunResult> {
+    const { model, streamFn } = this.resolveChatModelAndStream(req.modelSelector);
+
     const mcpTools: any[] = [];
-    if (this.options.mcp && (isCodeMode || req.enableMcp)) {
+    if (this.options.mcp && req.enableMcp) {
       const enabled = this.options.mcp.getEnabledTools(
         req.enabledMcpServers && req.enabledMcpServers.length > 0
           ? { allowedServerSlugs: req.enabledMcpServers }
@@ -197,30 +539,15 @@ export class PiEngine {
         });
       }
     }
-    const tools = [...baseTools, ...mcpTools];
 
-    let systemPrompt: string;
-    if (isCodeMode) {
-      const agentsMd = req.cwd ? loadAgentsInstructions(req.cwd, this.options.dataDir) : { layers: [] };
-      const skills = req.cwd ? discoverSkills(req.cwd, this.options.dataDir, this.options.homeDir) : [];
-      systemPrompt = buildPiSystemPrompt({
-        tools,
-        cwd: req.cwd,
-        model: { id: model.id, name: model.name, provider: String(model.provider) },
-        contextFiles: agentsMd.layers,
-        skills,
-        appendSystemPrompt: req.systemPrompt,
-      });
-    } else {
-      systemPrompt = req.systemPrompt?.trim() || "你是一个专业、简洁、乐于助人的 AI 助手。";
-    }
+    const systemPrompt = req.systemPrompt?.trim() || "你是一个专业、简洁、乐于助人的 AI 助手。";
 
     const agent = new Agent({
       initialState: {
         systemPrompt,
         model,
         thinkingLevel: "off",
-        tools,
+        tools: mcpTools,
         messages: toAgentMessages(req.history),
       },
       streamFn,
@@ -269,19 +596,10 @@ export class PiEngine {
           input: event.args,
         });
       } else if (event.type === "tool_execution_end") {
-        const res = event.result as { content?: Array<{ type?: string; text?: string }> } | undefined;
-        const output = Array.isArray(res?.content)
-          ? res.content
-              .filter((c) => c.type === "text" && typeof c.text === "string")
-              .map((c) => c.text)
-              .join("\n")
-          : typeof event.result === "string"
-            ? event.result
-            : JSON.stringify(event.result ?? "");
         req.onEvent({
           type: "tool_result",
           callId: event.toolCallId,
-          output,
+          output: extractToolResultText(event.result),
           isError: Boolean(event.isError),
         });
       } else if (event.type === "message_end") {

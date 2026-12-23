@@ -139,7 +139,7 @@ export function createProjectSessionsRoutes(
     try {
       const sess = svc.getSession(projectId, c.req.param("sessionId"));
       const root = projectSvc.resolveWorkspaceDir(projectId, sess?.worktreeId);
-      const skills = discoverSkills(root, '');
+      const skills = discoverSkills(root, projectSvc.getDataDir());
       return c.json({
         commands: skills.map((s) => ({
           name: s.name,

@@ -156,7 +156,7 @@ export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hon
     });
   });
 
-  // Engines settings
+  // @deprecated Legacy v1 engine settings & coder plugins endpoints (retained for backward compatibility; no runtime hooks execute them).
   app.get("/engines", (c) => {
     const stored = getAppConfig(appDb, "settings.engines", DEFAULT_ENGINES);
     return c.json({

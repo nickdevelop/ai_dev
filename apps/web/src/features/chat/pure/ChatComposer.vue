@@ -12,7 +12,6 @@ import ComposerAttachmentTags, {
 } from '../composer/ComposerAttachmentTags.vue'
 import ComposerDropdown from '../composer/dropdown/ComposerDropdown.vue'
 import { useComposerDropdown } from '../composer/dropdown/useComposerDropdown'
-type KnowledgeDocRef = { id: number; title: string; summary?: string }
 import ComposerImageTray from '../composer/ComposerImageTray.vue'
 import ImagePreviewModal from '../rendering/ImagePreviewModal.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
@@ -83,7 +82,7 @@ const canSend = computed(
     (props.text.trim() !== '' || props.images.length > 0 || (props.knowledgeDocs?.length ?? 0) > 0),
 )
 
-function attachKnowledgeDocTag(doc: KnowledgeDocRef) {
+function attachKnowledgeDocTag(doc: AttachedKnowledgeDocTag) {
   if (!props.enableKnowledgeMention) return
   const current = props.knowledgeDocs ?? []
   if (current.some((d) => d.kbSlug === doc.kbSlug && d.path === doc.path)) return

@@ -30,13 +30,23 @@ const BUILD_ONLY_PREFIXES = [
   "@parcel",
   "@swc",
   "napi-windows-process-start-time",
+];
+
+// Optional codec artifacts pulled by @tencent-weclaw/weclaw-channel-sdk's
+// optionalDependencies (silk-wasm) — never loaded for text-only bot channels.
+// Controlled .wasm artifacts required by @earendil-works/pi-coding-agent
+// (cross-platform bytecode, zero ABI-bound .node addons loaded by server SDK).
+const OPTIONAL_RUNTIME_PREFIXES = [
   "silk-wasm",
-  "@tencent-weclaw/weclaw-channel-sdk",
+  "quickjs-wasi",
+  "@silvia-odwyer/photon-node",
+  "@earendil-works/pi-coding-agent/examples",
+  "@earendil-works/pi-tui/native",
 ];
 
 function isBuildOnlyPackage(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, "/");
-  return BUILD_ONLY_PREFIXES.some(
+  return [...BUILD_ONLY_PREFIXES, ...OPTIONAL_RUNTIME_PREFIXES].some(
     (prefix) =>
       normalized.includes(`/node_modules/${prefix}`) ||
       normalized.includes(`/.bun/${prefix.replace("/", "+")}`)
@@ -94,6 +104,12 @@ if (nativeHits.length > 0) {
   process.exit(1);
 }
 console.log("[build] Server native addon gate PASS (0 .node / 0 .wasm files in server runtime deps).");
+
+// Gate 2: Full-workspace TypeScript check (unless --skip-typecheck)
+if (!process.argv.includes("--skip-typecheck")) {
+  console.log("[build] Running workspace typecheck (server + web + desktop)...");
+  await runStep([process.execPath, "run", "typecheck"]);
+}
 
 // Step 2: Build apps/web SPA via Bun runtime (unless --skip-web)
 if (!process.argv.includes("--skip-web") && existsSync("apps/web/package.json")) {
