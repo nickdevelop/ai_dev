@@ -7,6 +7,7 @@ import { createAppDb, type AppDb } from "./db/index.ts";
 import { fileResponse, getRuntimeName, getRuntimeVersion } from "./infra/runtime.ts";
 import { InteractionCoordinator } from "./engines/acp/elicitation.ts";
 import { PiEngine } from "./engines/pi/engine.ts";
+import { compressMiddleware } from "./infra/compress.ts";
 import { SecretCipher } from "./infra/crypto.ts";
 import { createAgentBackendsRoutes, createAgentsRoutes } from "./modules/agents/routes.ts";
 import { AgentRegistryService } from "./modules/agents/service.ts";
@@ -118,6 +119,8 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   tasks.startScheduler();
 
   const app = new Hono();
+
+  app.use("*", compressMiddleware());
 
   app.use(
     "/api/*",

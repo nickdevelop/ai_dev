@@ -54,9 +54,16 @@ export function fileResponse(filePath: string, contentType?: string, extraHeader
     ...(extraHeaders ?? {}),
   };
   if (isBun) {
-    return new Response(globalThis.Bun.file(filePath), { headers });
+    const file = globalThis.Bun.file(filePath);
+    if (!("Content-Length" in headers) && !("content-length" in headers) && Number.isFinite(file.size)) {
+      headers["Content-Length"] = String(file.size);
+    }
+    return new Response(file, { headers });
   }
   const buf = readFileSync(filePath);
+  if (!("Content-Length" in headers) && !("content-length" in headers)) {
+    headers["Content-Length"] = String(buf.byteLength);
+  }
   return new Response(buf, { headers });
 }
 
