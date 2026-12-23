@@ -5,6 +5,32 @@
  */
 import { spawnCompat } from "./runtime.ts";
 
+export function killProcessTreeSync(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+
+  if (process.platform === "win32") {
+    try {
+      spawnCompat(["taskkill", "/T", "/F", "/PID", String(pid)], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export async function killProcessTree(pid: number): Promise<void> {
   if (!Number.isInteger(pid) || pid <= 0) return;
 

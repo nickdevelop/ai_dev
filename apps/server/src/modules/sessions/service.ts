@@ -3,7 +3,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { projects, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
 import type { InteractionCoordinator } from "../../engines/acp/elicitation.ts";
-import { runAcpTurn } from "../../engines/acp/engine.ts";
+import { AcpHostManager } from "../../engines/acp/engine.ts";
 import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
 import { discoverSkills } from "../../engines/pi/skills.ts";
 import {
@@ -82,6 +82,7 @@ interface ActiveTurnState {
 export class CodingSessionService {
   private activeTurns = new Map<string, ActiveTurnState>();
   private acpCommandOverride?: (backend: string) => { command: string; args: string[] } | undefined;
+  private acpHosts: AcpHostManager;
 
   constructor(
     private appDb: AppDb,
@@ -91,7 +92,9 @@ export class CodingSessionService {
     private interactions: InteractionCoordinator,
     private bus: UnifiedEventBus,
     private mcp?: McpService,
+    acpHosts?: AcpHostManager,
   ) {
+    this.acpHosts = acpHosts ?? new AcpHostManager();
     this.bus.registerSnapshotProvider("sessions", (targetId) => {
       const active = this.activeTurns.get(targetId);
       return {
@@ -101,6 +104,20 @@ export class CodingSessionService {
         resync: false,
       };
     });
+  }
+
+  private resolveBoundNativeSessionId(row: typeof sessions.$inferSelect): string | undefined {
+    const nativeId = row.nativeSessionId?.trim();
+    if (!nativeId || nativeId === row.id) return undefined;
+    return nativeId;
+  }
+
+  close(): void {
+    this.acpHosts.closeAllSync();
+  }
+
+  getAcpHostManager(): AcpHostManager {
+    return this.acpHosts;
   }
 
   setAcpCommandOverride(
@@ -220,7 +237,7 @@ export class CodingSessionService {
         kind: "agent",
         backend,
         instanceId: `inst_${backend}`,
-        nativeSessionId: id,
+        nativeSessionId: "",
         worktreeId: body.worktreeId ?? 0,
         title,
         model: body.model ?? "",
@@ -420,8 +437,11 @@ export class CodingSessionService {
       if (isAcpBackend(sessionRow.backend)) {
         const cfg = this.agentRegistry.getConfigRow(sessionRow.backend);
         const override = this.acpCommandOverride?.(sessionRow.backend);
-        const res = await runAcpTurn({
+        const boundNativeId = this.resolveBoundNativeSessionId(sessionRow);
+        const idleTimeoutMs = Math.max(1, Number(cfg.idleTimeoutMinutes) || 10) * 60_000;
+        await this.acpHosts.runTurn({
           sessionId: sessionRow.id,
+          nativeSessionId: boundNativeId,
           backend: sessionRow.backend,
           cwd,
           prompt,
@@ -430,8 +450,17 @@ export class CodingSessionService {
           permissionMode: cfg.permissionMode || sessionRow.permissionMode,
           customPath: cfg.path || undefined,
           commandOverride: override,
+          idleTimeoutMs,
           signal,
           interactions: this.interactions,
+          onSessionBound: (nativeSessionId) => {
+            if (!nativeSessionId) return;
+            this.appDb.db
+              .update(sessions)
+              .set({ nativeSessionId, updatedAt: new Date().toISOString() })
+              .where(eq(sessions.id, sessionRow.id))
+              .run();
+          },
           onEvent: (ev) => {
             if (ev.type === "message") {
               this.appendAndPublish(
@@ -481,13 +510,6 @@ export class CodingSessionService {
             }
           },
         });
-        if (res.nativeSessionId) {
-          this.appDb.db
-            .update(sessions)
-            .set({ nativeSessionId: res.nativeSessionId, updatedAt: new Date().toISOString() })
-            .where(eq(sessions.id, sessionRow.id))
-            .run();
-        }
       } else {
         // Builtin Pi SDK engine
         await this.piEngine.runTurn({
@@ -624,7 +646,18 @@ export class CodingSessionService {
   }
 
   deleteSession(projectId: number, sessionId: string): boolean {
+    const existing = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
     this.stopSession(projectId, sessionId, true);
+    if (existing && isAcpBackend(existing.backend)) {
+      const boundNativeId = this.resolveBoundNativeSessionId(existing);
+      if (boundNativeId) {
+        void this.acpHosts.closeSession(existing.backend, boundNativeId);
+      }
+    }
     const res = this.appDb.db
       .delete(sessions)
       .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))

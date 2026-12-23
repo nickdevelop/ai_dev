@@ -205,6 +205,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
     interactions,
     close: () => {
       tasks.stopScheduler();
+      sessions.close();
       void bot.stopAll();
       appDb.close();
     },

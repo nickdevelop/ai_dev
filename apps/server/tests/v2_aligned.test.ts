@@ -49,6 +49,7 @@ describe("dev_platform v2 aligned end-to-end suite", () => {
   let tmpDir: string;
   let projDir: string;
   let mockAcpScript: string;
+  let mockAcpLogPath: string;
   let mockLlmServer: ReturnType<typeof Bun.serve>;
   let mockLlmUrl: string;
   let runtime: AppRuntime;
@@ -95,25 +96,42 @@ describe("dev_platform v2 aligned end-to-end suite", () => {
     });
     mockLlmUrl = `http://127.0.0.1:${mockLlmServer.port}/v1`;
 
-    // Mock ACP NDJSON agent script (implements initialize, session/new with configOptions, set_config_option, prompt)
+    // Mock ACP NDJSON agent script (implements initialize, session/new, session/load, session/close, session/cancel, set_config_option, prompt)
     mockAcpScript = join(tmpDir, "mock-acp-agent.mjs");
+    mockAcpLogPath = join(tmpDir, "mock-acp-rpc.jsonl");
     writeFileSync(
       mockAcpScript,
       `
+import { appendFileSync } from "node:fs";
 import readline from "node:readline";
+const logPath = ${JSON.stringify(mockAcpLogPath)};
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let nextSeq = 1;
 function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
+function log(method, sessionId) {
+  appendFileSync(logPath, JSON.stringify({ pid: process.pid, method, sessionId: sessionId || "" }) + "\\n");
+}
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-  } else if (msg.method === "session/new") {
+    log("initialize");
     send({
       jsonrpc: "2.0",
       id: msg.id,
       result: {
-        sessionId: "acp_native_001",
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { close: {} } }
+      }
+    });
+  } else if (msg.method === "session/new") {
+    const sid = "acp_native_" + String(nextSeq++).padStart(3, "0");
+    log("session/new", sid);
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: sid,
         configOptions: [
           {
             id: "model",
@@ -138,14 +156,38 @@ rl.on("line", (line) => {
         ]
       }
     });
-  } else if (msg.method === "session/set_config_option") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
-  } else if (msg.method === "session/prompt") {
+  } else if (msg.method === "session/load") {
+    const sid = msg.params?.sessionId || "";
+    log("session/load", sid);
+    // Emit a historical replay chunk that the host MUST suppress
     send({
       jsonrpc: "2.0",
       method: "session/update",
       params: {
-        sessionId: msg.params.sessionId,
+        sessionId: sid,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "REPLAYED_OLD_MSG" }
+        }
+      }
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+  } else if (msg.method === "session/close") {
+    log("session/close", msg.params?.sessionId);
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else if (msg.method === "session/cancel") {
+    log("session/cancel", msg.params?.sessionId);
+  } else if (msg.method === "session/set_config_option") {
+    log("session/set_config_option", msg.params?.sessionId);
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+  } else if (msg.method === "session/prompt") {
+    const sid = msg.params?.sessionId || "";
+    log("session/prompt", sid);
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
         update: {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "ACP_OK:" + (msg.params.prompt?.[0]?.text ?? "") }
@@ -333,6 +375,29 @@ rl.on("line", (line) => {
       b === "agy" ? { command: process.execPath, args: [mockAcpScript] } : undefined,
     );
 
+    // Clear probe logs before testing multi-turn session reuse
+    writeFileSync(mockAcpLogPath, "", "utf8");
+    const readRpcLog = () =>
+      readFileSync(mockAcpLogPath, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { pid: number; method: string; sessionId: string });
+
+    const waitForAssistantCount = async (sessionId: string, expected: number) => {
+      for (let i = 0; i < 40; i++) {
+        const res = await authedReq(`/api/projects/${proj.id}/sessions/${sessionId}/history`);
+        expect(res.status).toBe(200);
+        const data = (await res.json()) as {
+          events: Array<{ type: string; message?: { text: string; role: string } }>;
+        };
+        const msgs = data.events.filter((e) => e.type === "message" && e.message?.role === "assistant");
+        if (msgs.length >= expected) return msgs;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`Timed out waiting for ${expected} assistant messages`);
+    };
+
     const createSess = await authedReq(`/api/projects/${proj.id}/sessions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -345,13 +410,60 @@ rl.on("line", (line) => {
     expect(createSess.status).toBe(201);
     const { session } = (await createSess.json()) as { session: { id: string } };
 
-    // Wait briefly for async ACP turn to finish
-    await new Promise((r) => setTimeout(r, 400));
-    const histRes = await authedReq(`/api/projects/${proj.id}/sessions/${session.id}/history`);
-    expect(histRes.status).toBe(200);
-    const hist = (await histRes.json()) as { events: Array<{ type: string; message?: { text: string; role: string } }> };
-    const assistantMsg = hist.events.find((e) => e.type === "message" && e.message?.role === "assistant");
-    expect(assistantMsg?.message?.text).toContain("ACP_OK:hello-acp");
+    // Turn 1: creates native session once and binds it
+    const msgs1 = await waitForAssistantCount(session.id, 1);
+    expect(msgs1[0]?.message?.text).toContain("ACP_OK:hello-acp");
+
+    const logAfterTurn1 = readRpcLog();
+    const newCalls1 = logAfterTurn1.filter((e) => e.method === "session/new");
+    expect(newCalls1.length).toBe(1);
+    const boundNativeId = newCalls1[0].sessionId;
+    const pid1 = newCalls1[0].pid;
+    expect(runtime.sessions.getSession(proj.id, session.id)?.nativeSessionId).toBe(boundNativeId);
+
+    // Turn 2: reuses the SAME long-lived host process and native session (no session/new, no session/load)
+    const send2 = await authedReq(`/api/projects/${proj.id}/sessions/${session.id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "second-acp" }),
+    });
+    expect(send2.status).toBe(200);
+    const msgs2 = await waitForAssistantCount(session.id, 2);
+    expect(msgs2[1]?.message?.text).toContain("ACP_OK:second-acp");
+
+    const logAfterTurn2 = readRpcLog();
+    expect(logAfterTurn2.filter((e) => e.method === "session/new").length).toBe(1);
+    expect(logAfterTurn2.filter((e) => e.method === "session/load").length).toBe(0);
+    const prompts2 = logAfterTurn2.filter((e) => e.method === "session/prompt");
+    expect(prompts2.length).toBe(2);
+    expect(prompts2[0].sessionId).toBe(boundNativeId);
+    expect(prompts2[1].sessionId).toBe(boundNativeId);
+    expect(prompts2[0].pid).toBe(pid1);
+    expect(prompts2[1].pid).toBe(pid1);
+
+    // Simulate host restart / idle recycle: next turn must spawn a new process and call session/load (NOT session/new),
+    // and replay chunks emitted during session/load must be suppressed.
+    await runtime.sessions.getAcpHostManager().closeAll();
+    const send3 = await authedReq(`/api/projects/${proj.id}/sessions/${session.id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "after-restart" }),
+    });
+    expect(send3.status).toBe(200);
+    const msgs3 = await waitForAssistantCount(session.id, 3);
+    expect(msgs3[2]?.message?.text).toContain("ACP_OK:after-restart");
+    expect(msgs3.some((m) => m.message?.text?.includes("REPLAYED_OLD_MSG"))).toBe(false);
+
+    const logAfterTurn3 = readRpcLog();
+    expect(logAfterTurn3.filter((e) => e.method === "session/new").length).toBe(1);
+    const loadCalls = logAfterTurn3.filter((e) => e.method === "session/load");
+    expect(loadCalls.length).toBe(1);
+    expect(loadCalls[0].sessionId).toBe(boundNativeId);
+    expect(loadCalls[0].pid).not.toBe(pid1);
+    const prompts3 = logAfterTurn3.filter((e) => e.method === "session/prompt");
+    expect(prompts3.length).toBe(3);
+    expect(prompts3[2].sessionId).toBe(boundNativeId);
+    expect(prompts3[2].pid).toBe(loadCalls[0].pid);
   });
 
   test("4. Builtin Pi SDK session + Pure Chat + Chat Groups + Event Bus", async () => {
