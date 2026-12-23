@@ -628,6 +628,7 @@ export class PureChatService {
 
     void this.runAssistantTurn(
       chatId,
+      chatRow.groupId ?? null,
       assistantMsg.id,
       resolved?.numericId ?? effectiveModelId,
       input.text,
@@ -641,6 +642,7 @@ export class PureChatService {
 
   private async runAssistantTurn(
     chatId: number,
+    groupId: number | null,
     assistantMsgId: number,
     modelId: number,
     prompt: string,
@@ -650,8 +652,8 @@ export class PureChatService {
   ): Promise<void> {
     let outcome: "completed" | "cancelled" | "failed" = "completed";
     try {
-      const groupRow = chat.groupId
-        ? this.appDb.db.select().from(chatGroups).where(eq(chatGroups.id, chat.groupId)).get()
+      const groupRow = groupId
+        ? this.appDb.db.select().from(chatGroups).where(eq(chatGroups.id, groupId)).get()
         : undefined;
       const enableMcp = Boolean(groupRow?.enableMcp || groupRow?.enablePlatformTools);
       let enabledMcpServers: string[] = [];
