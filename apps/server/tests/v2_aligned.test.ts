@@ -182,6 +182,7 @@ rl.on("line", (line) => {
     send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
   } else if (msg.method === "session/prompt") {
     const sid = msg.params?.sessionId || "";
+    const promptText = msg.params.prompt?.[0]?.text ?? "";
     log("session/prompt", sid);
     send({
       jsonrpc: "2.0",
@@ -189,8 +190,30 @@ rl.on("line", (line) => {
       params: {
         sessionId: sid,
         update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "THINK:" }
+        }
+      }
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: promptText }
+        }
+      }
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: {
           sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "ACP_OK:" + (msg.params.prompt?.[0]?.text ?? "") }
+          content: { type: "text", text: "ACP_OK:" + promptText }
         }
       }
     });
@@ -389,10 +412,18 @@ rl.on("line", (line) => {
         const res = await authedReq(`/api/projects/${proj.id}/sessions/${sessionId}/history`);
         expect(res.status).toBe(200);
         const data = (await res.json()) as {
-          events: Array<{ type: string; message?: { text: string; role: string } }>;
+          events: Array<{
+            type: string;
+            message?: {
+              text: string;
+              role: string;
+              model?: { id: string; provider: string; variant?: string };
+            };
+            thinking?: { text: string; final: boolean; durationMs?: number };
+          }>;
         };
         const msgs = data.events.filter((e) => e.type === "message" && e.message?.role === "assistant");
-        if (msgs.length >= expected) return msgs;
+        if (msgs.length >= expected) return { msgs, events: data.events };
         await new Promise((r) => setTimeout(r, 50));
       }
       throw new Error(`Timed out waiting for ${expected} assistant messages`);
@@ -410,9 +441,23 @@ rl.on("line", (line) => {
     expect(createSess.status).toBe(201);
     const { session } = (await createSess.json()) as { session: { id: string } };
 
-    // Turn 1: creates native session once and binds it
-    const msgs1 = await waitForAssistantCount(session.id, 1);
+    // Turn 1: creates native session once and binds it; model & thinking are persisted in order
+    const turn1 = await waitForAssistantCount(session.id, 1);
+    const msgs1 = turn1.msgs;
     expect(msgs1[0]?.message?.text).toContain("ACP_OK:hello-acp");
+    expect(msgs1[0]?.message?.model).toEqual({
+      id: "anthropic/claude-sonnet-4",
+      provider: "agy",
+      variant: "high",
+    });
+    const thinkIdx1 = turn1.events.findIndex(
+      (e) => e.type === "thinking" && e.thinking?.final && e.thinking.text === "THINK:hello-acp",
+    );
+    const msgIdx1 = turn1.events.findIndex(
+      (e) => e.type === "message" && e.message?.role === "assistant",
+    );
+    expect(thinkIdx1).toBeGreaterThanOrEqual(0);
+    expect(thinkIdx1).toBeLessThan(msgIdx1);
 
     const logAfterTurn1 = readRpcLog();
     const newCalls1 = logAfterTurn1.filter((e) => e.method === "session/new");
@@ -428,8 +473,14 @@ rl.on("line", (line) => {
       body: JSON.stringify({ text: "second-acp" }),
     });
     expect(send2.status).toBe(200);
-    const msgs2 = await waitForAssistantCount(session.id, 2);
+    const turn2 = await waitForAssistantCount(session.id, 2);
+    const msgs2 = turn2.msgs;
     expect(msgs2[1]?.message?.text).toContain("ACP_OK:second-acp");
+    expect(msgs2[1]?.message?.model).toEqual({
+      id: "anthropic/claude-sonnet-4",
+      provider: "agy",
+      variant: "high",
+    });
 
     const logAfterTurn2 = readRpcLog();
     expect(logAfterTurn2.filter((e) => e.method === "session/new").length).toBe(1);
@@ -450,8 +501,14 @@ rl.on("line", (line) => {
       body: JSON.stringify({ text: "after-restart" }),
     });
     expect(send3.status).toBe(200);
-    const msgs3 = await waitForAssistantCount(session.id, 3);
+    const turn3 = await waitForAssistantCount(session.id, 3);
+    const msgs3 = turn3.msgs;
     expect(msgs3[2]?.message?.text).toContain("ACP_OK:after-restart");
+    expect(msgs3[2]?.message?.model).toEqual({
+      id: "anthropic/claude-sonnet-4",
+      provider: "agy",
+      variant: "high",
+    });
     expect(msgs3.some((m) => m.message?.text?.includes("REPLAYED_OLD_MSG"))).toBe(false);
 
     const logAfterTurn3 = readRpcLog();
@@ -481,8 +538,17 @@ rl.on("line", (line) => {
     await new Promise((r) => setTimeout(r, 250));
     const hist = (await (
       await authedReq(`/api/projects/${projId}/sessions/${session.id}/history`)
-    ).json()) as { events: Array<{ type: string; message?: { text: string; role: string } }> };
-    expect(hist.events.some((e) => e.message?.role === "assistant" && e.message.text === "PI_OK_RESPONSE")).toBe(true);
+    ).json()) as {
+      events: Array<{
+        type: string;
+        message?: { text: string; role: string; model?: { id: string; provider: string } };
+      }>;
+    };
+    const piReply = hist.events.find(
+      (e) => e.message?.role === "assistant" && e.message.text === "PI_OK_RESPONSE",
+    );
+    expect(piReply).toBeTruthy();
+    expect(piReply?.message?.model?.id).toBe("test-model");
 
     // Pure chat + group
     const grpRes = await authedReq("/api/chat-groups", {
@@ -584,6 +650,9 @@ rl.on("line", (line) => {
         callCount === 1
           ? [
               `data: ${JSON.stringify({
+                choices: [{ delta: { reasoning_content: "Let me read README.md first." } }],
+              })}\n\n`,
+              `data: ${JSON.stringify({
                 choices: [
                   {
                     delta: {
@@ -621,7 +690,14 @@ rl.on("line", (line) => {
       fetcher: fakeFetcher,
     });
 
-    const events: Array<{ type: string; name?: string; output?: string }> = [];
+    const events: Array<{
+      type: string;
+      text?: string;
+      final?: boolean;
+      name?: string;
+      output?: string;
+      model?: { id: string; provider: string };
+    }> = [];
     const res = await piEngine.runTurn({
       mode: "pi-code",
       sessionId: "sess_pi_default_tools",
@@ -629,7 +705,15 @@ rl.on("line", (line) => {
       prompt: "Read README.md",
       history: [],
       signal: new AbortController().signal,
-      onEvent: (ev) => events.push({ type: ev.type, name: ev.name, output: ev.output }),
+      onEvent: (ev) =>
+        events.push({
+          type: ev.type,
+          text: ev.text,
+          final: ev.final,
+          name: ev.name,
+          output: ev.output,
+          model: ev.model,
+        }),
     });
 
     expect(callCount).toBe(2);
@@ -644,6 +728,16 @@ rl.on("line", (line) => {
     expect(sysMsg?.content).toContain("<tools>");
     expect(sysMsg?.content).toContain("<rules>");
     expect(sysMsg?.content).toContain("<cwd>");
+
+    // Verify thinking was flushed with final=true before tool_call, and final message carries model
+    const piThinkIdx = events.findIndex(
+      (e) => e.type === "thinking" && e.final === true && e.text === "Let me read README.md first.",
+    );
+    const piToolIdx = events.findIndex((e) => e.type === "tool_call" && e.name === "read");
+    expect(piThinkIdx).toBeGreaterThanOrEqual(0);
+    expect(piThinkIdx).toBeLessThan(piToolIdx);
+    const piFinalMsg = events.find((e) => e.type === "message" && e.final === true);
+    expect(piFinalMsg?.model?.id).toBeTruthy();
 
     // Verify tool execution actually ran and fed tool result back to the second LLM call
     expect(events.some((e) => e.type === "tool_call" && e.name === "read")).toBe(true);
@@ -762,4 +856,5 @@ rl.on("line", (line) => {
     const delCustom = await authedReq(`/api/chat-groups/${customGroup.id}`, { method: "DELETE" });
     expect(delCustom.status).toBe(204);
   });
+
 });

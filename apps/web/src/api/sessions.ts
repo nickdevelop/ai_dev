@@ -472,14 +472,6 @@ export interface ProgressStepSummary {
   durationMs?: number
 }
 
-export interface ProgressStep extends ProgressStepSummary {
-  callId?: string
-  inputPreview?: string
-  outputPreview?: string
-  diffs?: FileDiffInfo[]
-  startedAt?: string
-}
-
 export interface TurnProgress {
   sessionId: string
   turnId: string
@@ -524,27 +516,4 @@ export interface TurnSnapshot {
   inFlightMessage?: InFlightMessage
   progress?: TurnProgress
   changes?: TurnChangeSet
-}
-
-export interface TurnActivityResponse {
-  turnId: string
-  phase: 'started' | 'ended'
-  outcome?: 'completed' | 'cancelled' | 'failed'
-  startedAt?: string
-  durationMs: number
-  steps: ProgressStep[]
-  changes?: TurnChangeSet
-  source: 'live' | 'history'
-}
-
-// GET /api/projects/{id}/sessions/{sessionId}/turns/activity
-export function getSessionTurnActivity(
-  projectId: number,
-  sessionId: string,
-  turnId?: string,
-): Promise<TurnActivityResponse> {
-  const query = turnId ? `?turnId=${encodeURIComponent(turnId)}` : ''
-  return get<TurnActivityResponse>(
-    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/turns/activity${query}`,
-  )
 }

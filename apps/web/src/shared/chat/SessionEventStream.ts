@@ -148,10 +148,10 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
   }
   if (event.type === 'thinking') {
     const thinking = event.thinking
-    if (!thinking || !thinking.final) {
+    if (!thinking) {
       return
     }
-    store.appendThinking(sessionId, thinking.text ?? '', true, event.sequence, thinking.durationMs)
+    store.appendThinking(sessionId, thinking.text ?? '', Boolean(thinking.final), event.sequence, thinking.durationMs)
     return
   }
   if (event.type === 'lifecycle') {

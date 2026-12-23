@@ -30,8 +30,14 @@ export interface AcpRunRequest {
 }
 
 export type AcpNormalizedEmit =
-  | { type: "thinking"; text: string; final: boolean }
-  | { type: "message"; role: "assistant"; text: string; final: boolean }
+  | { type: "thinking"; text: string; final: boolean; durationMs?: number }
+  | {
+      type: "message";
+      role: "assistant";
+      text: string;
+      final: boolean;
+      model?: { id: string; provider: string; variant?: string };
+    }
   | { type: "tool_call"; callId: string; name: string; input?: unknown }
   | { type: "tool_result"; callId: string; output?: string; isError: boolean }
   | {
@@ -52,10 +58,13 @@ export interface AcpRunResult {
 interface AcpConfigOptionLite {
   id?: string;
   category?: string;
+  currentValue?: string;
 }
 
 interface AcpActiveTurn {
   fullText: string;
+  thinkingText: string;
+  thinkingStartedAt: number;
   permissionMode?: string;
   interactions: InteractionCoordinator;
   signal: AbortSignal;
@@ -68,6 +77,7 @@ interface AcpSessionHandle {
   nativeSessionId: string;
   platformSessionId: string;
   appliedModel?: string;
+  activeModel?: string;
   modelConfigId?: string;
   thoughtLevelConfigId?: string;
   suppressUpdates: boolean;
@@ -88,19 +98,33 @@ function splitModelVariant(modelStr?: string): { modelId?: string; variant?: str
   return { modelId: trimmed };
 }
 
-function extractConfigIds(configOptions: unknown): {
+function buildMessageModel(
+  backend: AcpBackendId,
+  rawModel?: string,
+): { id: string; provider: string; variant?: string } | undefined {
+  const { modelId, variant } = splitModelVariant(rawModel);
+  if (!modelId) return undefined;
+  return variant ? { id: modelId, provider: backend, variant } : { id: modelId, provider: backend };
+}
+
+function extractConfigInfo(configOptions: unknown): {
   modelConfigId?: string;
   thoughtLevelConfigId?: string;
+  currentModel?: string;
 } {
   if (!Array.isArray(configOptions)) return {};
   let modelConfigId: string | undefined;
   let thoughtLevelConfigId: string | undefined;
+  let currentModel: string | undefined;
   for (const raw of configOptions) {
     if (!raw || typeof raw !== "object") continue;
     const opt = raw as AcpConfigOptionLite;
     if (!opt.id) continue;
     if (!modelConfigId && (opt.category === "model" || opt.id === "model")) {
       modelConfigId = opt.id;
+      if (typeof opt.currentValue === "string" && opt.currentValue.trim()) {
+        currentModel = opt.currentValue.trim();
+      }
     } else if (
       !thoughtLevelConfigId &&
       (opt.category === "thought_level" ||
@@ -110,7 +134,7 @@ function extractConfigIds(configOptions: unknown): {
       thoughtLevelConfigId = opt.id;
     }
   }
-  return { modelConfigId, thoughtLevelConfigId };
+  return { modelConfigId, thoughtLevelConfigId, currentModel };
 }
 
 function appendBoundedStderr(buf: string, chunk: string): string {
@@ -210,6 +234,16 @@ export class AcpSharedHost {
     return new Error(fullMsg);
   }
 
+  private flushThinking(turn: AcpActiveTurn): void {
+    if (!turn.thinkingText) return;
+    const text = turn.thinkingText;
+    const durationMs =
+      turn.thinkingStartedAt > 0 ? Math.max(0, Date.now() - turn.thinkingStartedAt) : undefined;
+    turn.thinkingText = "";
+    turn.thinkingStartedAt = 0;
+    turn.onEvent({ type: "thinking", text, final: true, durationMs });
+  }
+
   private markClosed(): void {
     if (this.closed) return;
     this.closed = true;
@@ -283,18 +317,38 @@ export class AcpSharedHost {
       const kind = String(update.sessionUpdate ?? "");
       const turn = handle.activeTurn;
 
+      if (kind === "config_option_update") {
+        const info = extractConfigInfo(update.configOptions);
+        if (info.modelConfigId) handle.modelConfigId = info.modelConfigId;
+        if (info.thoughtLevelConfigId) handle.thoughtLevelConfigId = info.thoughtLevelConfigId;
+        if (info.currentModel && !handle.appliedModel) handle.activeModel = info.currentModel;
+        return;
+      }
+
       if (kind === "agent_message_chunk") {
         const content = update.content as { type?: string; text?: string } | undefined;
         if (content?.type === "text" && typeof content.text === "string") {
+          this.flushThinking(turn);
           turn.fullText += content.text;
-          turn.onEvent({ type: "message", role: "assistant", text: content.text, final: false });
+          turn.onEvent({
+            type: "message",
+            role: "assistant",
+            text: content.text,
+            final: false,
+            model: buildMessageModel(this.backend, handle.activeModel),
+          });
         }
       } else if (kind === "agent_thought_chunk") {
         const content = update.content as { type?: string; text?: string } | undefined;
-        if (content?.type === "text" && typeof content.text === "string") {
+        if ((!content?.type || content.type === "text") && typeof content?.text === "string" && content.text) {
+          if (!turn.thinkingStartedAt) {
+            turn.thinkingStartedAt = Date.now();
+          }
+          turn.thinkingText += content.text;
           turn.onEvent({ type: "thinking", text: content.text, final: false });
         }
       } else if (kind === "tool_call") {
+        this.flushThinking(turn);
         const callId = String(update.toolCallId ?? randomUUID());
         const name = String(update.title ?? update.kind ?? "tool");
         turn.onEvent({ type: "tool_call", callId, name, input: update.rawInput });
@@ -519,9 +573,10 @@ export class AcpSharedHost {
               cwd: req.cwd,
               mcpServers: (req.mcpServers ?? []) as any,
             })) as { configOptions?: unknown } | void);
-        const ids = extractConfigIds(res?.configOptions);
-        handle.modelConfigId = ids.modelConfigId;
-        handle.thoughtLevelConfigId = ids.thoughtLevelConfigId;
+        const info = extractConfigInfo(res?.configOptions);
+        handle.modelConfigId = info.modelConfigId;
+        handle.thoughtLevelConfigId = info.thoughtLevelConfigId;
+        if (info.currentModel) handle.activeModel = info.currentModel;
         return handle;
       } catch (err) {
         this.sessions.delete(requestedNativeId);
@@ -539,12 +594,13 @@ export class AcpSharedHost {
     if (!nativeSessionId) {
       throw new Error(`${this.backend} ACP session/new returned empty sessionId`);
     }
-    const ids = extractConfigIds(sessionRes.configOptions);
+    const info = extractConfigInfo(sessionRes.configOptions);
     const handle: AcpSessionHandle = {
       nativeSessionId,
       platformSessionId: req.sessionId,
-      modelConfigId: ids.modelConfigId,
-      thoughtLevelConfigId: ids.thoughtLevelConfigId,
+      activeModel: info.currentModel,
+      modelConfigId: info.modelConfigId,
+      thoughtLevelConfigId: info.thoughtLevelConfigId,
       suppressUpdates: false,
       activeTurn: null,
     };
@@ -583,6 +639,7 @@ export class AcpSharedHost {
       }
     }
     handle.appliedModel = normalized;
+    handle.activeModel = normalized;
   }
 
   async runTurn(req: AcpRunRequest): Promise<AcpRunResult> {
@@ -627,6 +684,8 @@ export class AcpSharedHost {
       });
       activeTurn = {
         fullText: "",
+        thinkingText: "",
+        thinkingStartedAt: 0,
         permissionMode: req.permissionMode,
         interactions: req.interactions,
         signal: req.signal,
@@ -676,9 +735,16 @@ export class AcpSharedHost {
         }
       }
 
+      this.flushThinking(activeTurn);
       const fullText = activeTurn.fullText;
       if (fullText) {
-        req.onEvent({ type: "message", role: "assistant", text: fullText, final: true });
+        req.onEvent({
+          type: "message",
+          role: "assistant",
+          text: fullText,
+          final: true,
+          model: buildMessageModel(this.backend, handle.activeModel),
+        });
       }
       if (req.signal.aborted || promptRes?.stopReason === "cancelled") {
         throw new Error("cancelled");
@@ -686,10 +752,19 @@ export class AcpSharedHost {
 
       return { nativeSessionId: handle.nativeSessionId, fullText };
     } catch (err) {
+      if (activeTurn) {
+        this.flushThinking(activeTurn);
+      }
       if (req.signal.aborted) {
         const partial = activeTurn?.fullText ?? "";
         if (partial) {
-          req.onEvent({ type: "message", role: "assistant", text: partial, final: true });
+          req.onEvent({
+            type: "message",
+            role: "assistant",
+            text: partial,
+            final: true,
+            model: buildMessageModel(this.backend, handle?.activeModel),
+          });
         }
         throw err instanceof Error ? err : new Error(String(err));
       }

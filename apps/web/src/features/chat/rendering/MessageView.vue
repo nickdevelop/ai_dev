@@ -64,7 +64,6 @@ const emit = defineEmits<{
   edit: [entry: ChatEntry]
   regenerate: [entry: ChatEntry]
   'open-file': [filePath: string]
-  'open-activity': []
 }>()
 
 function handleFoldableOpenFile(filePath: string, line?: number) {
@@ -868,16 +867,6 @@ async function copyMessage(entry: ChatEntry) {
                     >
                       查看子 Agent
                     </button>
-                    <div class="tool-drawer-row">
-                      <button
-                        type="button"
-                        class="tool-drawer-btn"
-                        data-test="open-tool-drawer"
-                        @click.stop="emit('open-activity')"
-                      >
-                        查看完整步骤详情
-                      </button>
-                    </div>
                   </div>
                 </details>
 

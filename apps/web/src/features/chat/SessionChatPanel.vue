@@ -38,7 +38,6 @@ import { ellipsisMiddle, formatTokens } from '../../shared/format'
 import SessionHeader from './pane/SessionHeader.vue'
 import { resolveMarkdownFileTarget } from './rendering/resolveMarkdownFileTarget'
 import MessageView from './rendering/MessageView.vue'
-import TurnActivityDrawer from './rendering/TurnActivityDrawer.vue'
 import CapabilityControls from './CapabilityControls.vue'
 import ModelSelect from './composer/ModelSelect.vue'
 import ExecutionModeSwitch from './composer/ExecutionModeSwitch.vue'
@@ -966,18 +965,6 @@ function reconnect() {
 }
 
 const activeTurnProgress = computed(() => sessions.progressFor(props.sessionId))
-const activeTurnChanges = computed(() => sessions.latestChangesFor(props.sessionId))
-const activityDrawerVisible = ref(false)
-
-function openTurnActivity() {
-  activityDrawerVisible.value = true
-}
-
-function openTurnChangeDiff(filePath: string) {
-  const mode = activeTurnChanges.value?.isGit ? 'diff' : 'view'
-  openFileInPreview(filePath, { mode })
-}
-
 // removeSession deletes the platform index entry and returns to the project. The
 // agent-native transcript is untouched, which the confirmation says. The
 // deleted session also leaves the tab bar and releases its streams.
@@ -1078,7 +1065,6 @@ async function removeSession() {
                 :turn-progress="activeTurnProgress"
                 display="all"
                 @open-file="onOpenFileFromMarkdown"
-                @open-activity="openTurnActivity"
               />
 
               <button
@@ -1254,16 +1240,6 @@ async function removeSession() {
           />
         </div>
       </el-dialog>
-
-      <TurnActivityDrawer
-        v-model:visible="activityDrawerVisible"
-        :project-id="props.projectId"
-        :session-id="props.sessionId"
-        :turn-id="activeTurnProgress?.turnId"
-        :running="isRunning"
-        :turn-progress="activeTurnProgress"
-        @open-diff="openTurnChangeDiff"
-      />
 
       <!-- Delete Session Confirmation Dialog -->
       <el-dialog

@@ -18,11 +18,13 @@ export interface PiTurnEvent {
   type: "thinking" | "message" | "tool_call" | "tool_result" | "interaction" | "error";
   text?: string;
   final?: boolean;
+  durationMs?: number;
   callId?: string;
   name?: string;
   input?: unknown;
   output?: string;
   isError?: boolean;
+  model?: { id: string; provider: string; variant?: string };
   usage?: {
     input: number;
     output: number;
@@ -227,21 +229,39 @@ export class PiEngine {
     const onAbort = () => agent.abort();
     req.signal.addEventListener("abort", onAbort, { once: true });
 
+    const messageModel = { id: model.id, provider: String(model.provider) };
     let fullText = "";
     let fullReasoning = "";
+    let pendingThinking = "";
+    let thinkingStartedAt = 0;
     let lastUsage: PiRunResult["usage"] | undefined;
+
+    const flushThinking = () => {
+      if (!pendingThinking) return;
+      const text = pendingThinking;
+      const durationMs = thinkingStartedAt > 0 ? Math.max(0, Date.now() - thinkingStartedAt) : undefined;
+      pendingThinking = "";
+      thinkingStartedAt = 0;
+      req.onEvent({ type: "thinking", text, final: true, durationMs });
+    };
 
     const unsubscribe = agent.subscribe((event: AgentEvent) => {
       if (event.type === "message_update") {
         const sub = event.assistantMessageEvent;
         if (sub.type === "text_delta" && sub.delta) {
+          flushThinking();
           fullText += sub.delta;
-          req.onEvent({ type: "message", text: sub.delta, final: false });
+          req.onEvent({ type: "message", text: sub.delta, final: false, model: messageModel });
         } else if (sub.type === "thinking_delta" && sub.delta) {
+          if (!thinkingStartedAt) thinkingStartedAt = Date.now();
           fullReasoning += sub.delta;
+          pendingThinking += sub.delta;
           req.onEvent({ type: "thinking", text: sub.delta, final: false });
+        } else if (sub.type === "thinking_end") {
+          flushThinking();
         }
       } else if (event.type === "tool_execution_start") {
+        flushThinking();
         req.onEvent({
           type: "tool_call",
           callId: event.toolCallId,
@@ -279,12 +299,11 @@ export class PiEngine {
 
     try {
       await agent.prompt(req.prompt);
-      if (fullReasoning) {
-        req.onEvent({ type: "thinking", text: fullReasoning, final: true });
-      }
-      req.onEvent({ type: "message", text: fullText, final: true, usage: lastUsage });
+      flushThinking();
+      req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
       return { text: fullText, reasoning: fullReasoning, usage: lastUsage };
     } finally {
+      flushThinking();
       unsubscribe();
       req.signal.removeEventListener("abort", onAbort);
     }

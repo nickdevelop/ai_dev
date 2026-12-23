@@ -437,27 +437,6 @@ details[open] > summary > .step-caret {
   background: var(--color-surface-muted);
 }
 
-.tool-drawer-row {
-  margin-top: 0.4rem;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.tool-drawer-btn {
-  padding: 0.15rem 0.5rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  color: var(--color-text-muted);
-  font-size: var(--text-size-11);
-  cursor: pointer;
-}
-
-.tool-drawer-btn:hover {
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
-}
-
 .chat-thinking {
   color: var(--color-text-muted);
   font-size: var(--text-size-13);

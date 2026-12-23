@@ -39,7 +39,7 @@ export interface NormalizedEvent {
     model?: { id: string; provider: string; variant?: string };
     usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   };
-  thinking?: { text: string; final: boolean };
+  thinking?: { text: string; final: boolean; durationMs?: number };
   toolCall?: { callId: string; name: string; input?: unknown };
   toolResult?: { callId: string; output?: string; isError: boolean };
   error?: { code?: string; message: string };
@@ -77,6 +77,19 @@ interface ActiveTurnState {
   turnId: string;
   abort: AbortController;
   startedAt: number;
+}
+
+function parseModelString(
+  backend: string,
+  raw?: string,
+): { id: string; provider: string; variant?: string } | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const idx = trimmed.lastIndexOf("#");
+  if (idx > 0) {
+    return { id: trimmed.slice(0, idx), provider: backend, variant: trimmed.slice(idx + 1) };
+  }
+  return { id: trimmed, provider: backend };
 }
 
 export class CodingSessionService {
@@ -467,14 +480,22 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "message",
-                  message: { role: "assistant", text: ev.text, final: ev.final },
+                  message: {
+                    role: "assistant",
+                    text: ev.text,
+                    final: ev.final,
+                    model: ev.model ?? parseModelString(sessionRow.backend, model),
+                  },
                 },
                 ev.final,
               );
             } else if (ev.type === "thinking") {
               this.appendAndPublish(
                 sessionRow,
-                { type: "thinking", thinking: { text: ev.text, final: ev.final } },
+                {
+                  type: "thinking",
+                  thinking: { text: ev.text, final: ev.final, durationMs: ev.durationMs },
+                },
                 ev.final,
               );
             } else if (ev.type === "tool_call") {
@@ -532,6 +553,7 @@ export class CodingSessionService {
                     role: "assistant",
                     text: ev.text ?? "",
                     final: Boolean(ev.final),
+                    model: ev.model ?? parseModelString(sessionRow.backend, model),
                     usage: ev.usage,
                   },
                 },
@@ -542,7 +564,11 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "thinking",
-                  thinking: { text: ev.text ?? "", final: Boolean(ev.final) },
+                  thinking: {
+                    text: ev.text ?? "",
+                    final: Boolean(ev.final),
+                    durationMs: ev.durationMs,
+                  },
                 },
                 Boolean(ev.final),
               );
