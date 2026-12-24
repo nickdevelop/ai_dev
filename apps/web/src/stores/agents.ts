@@ -18,6 +18,14 @@ import {
 import { describeApiError, UnauthorizedError } from '../api/client'
 import { isHexColor } from '../shared/color'
 
+// Canonical display labels used before the backend registry finishes loading
+// (or if a backend descriptor omits its label), so raw IDs never leak to UI.
+const BUILTIN_BACKEND_LABELS: Record<string, string> = {
+  builtin: '内置助手',
+  opencode: 'OpenCode',
+  agy: 'Antigravity',
+}
+
 export const useAgentsStore = defineStore('agents', {
   state: () => ({
     backends: [] as AgentBackend[],
@@ -46,11 +54,12 @@ export const useAgentsStore = defineStore('agents', {
       (state) =>
       (backend: BackendId | string): AgentBackend | undefined =>
         state.backends.find((entry) => entry.backend === backend),
-    // Display label for a backend. An unknown backend shows its raw id, never
-    // another backend's name.
+    // Display label for a backend. Falls back to the canonical built-in names
+    // while the catalog is loading, and otherwise to the raw id (never another
+    // backend's name).
     backendLabel() {
       return (backend: BackendId | string): string =>
-        this.backendFor(backend)?.label || String(backend)
+        this.backendFor(backend)?.label || BUILTIN_BACKEND_LABELS[backend] || String(backend)
     },
     // Compact logo/short identifier (e.g. "OC", "PI", "DS") declared by descriptor,
     // with a generic fallback derived from the label for unknown backends.

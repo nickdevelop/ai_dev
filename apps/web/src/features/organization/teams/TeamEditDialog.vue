@@ -279,7 +279,7 @@ async function handleSave() {
                   <div class="staff-name">{{ role.name }}</div>
                   <div class="staff-model font-mono">{{ role.model }}</div>
                 </div>
-                <BackendTag :backend="role.backend || 'llm'" />
+                <BackendTag :backend="role.backend || 'builtin'" />
               </div>
             </div>
 

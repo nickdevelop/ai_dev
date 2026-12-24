@@ -19,6 +19,7 @@ import type { Task, TaskRun } from '../../api/tasks'
 import BackendIcon from '../../shared/components/BackendIcon.vue'
 import ListEmptyState from '../../shared/components/ListEmptyState.vue'
 import ListToolbar from '../../shared/components/ListToolbar.vue'
+import { useAgentsStore } from '../../stores/agents'
 import { useProjectsStore } from '../../stores/projects'
 import { useTasksStore } from '../../stores/tasks'
 import {
@@ -32,6 +33,7 @@ import TaskRunDrawer from './TaskRunDrawer.vue'
 type StatusFilter = 'all' | 'scheduled' | 'running' | 'failed'
 
 const router = useRouter()
+const agentsStore = useAgentsStore()
 const tasksStore = useTasksStore()
 const projectsStore = useProjectsStore()
 
@@ -462,7 +464,7 @@ const emptyStateKind = computed<'loading' | 'filtered' | 'empty'>(() => {
               <template #default="{ row }">
                 <div class="cell-engine">
                   <BackendIcon :backend="asTask(row).backend" size="sm" />
-                  <span class="font-mono cell-muted truncate">{{ asTask(row).model || asTask(row).backend }}</span>
+                  <span class="font-mono cell-muted truncate">{{ asTask(row).model || agentsStore.backendLabel(asTask(row).backend || 'builtin') }}</span>
                 </div>
               </template>
             </el-table-column>

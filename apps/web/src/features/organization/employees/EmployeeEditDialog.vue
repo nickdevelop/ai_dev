@@ -85,7 +85,7 @@ const rolePromptOptions = computed<SelectOption<number>[]>(() =>
 const selectableBackends = computed(() => {
   const list: { id: string; label: string }[] = []
   for (const b of agentsStore.backends || []) {
-    if (b.enabled !== false) list.push({ id: b.backend, label: b.label || b.backend })
+    if (b.enabled !== false) list.push({ id: b.backend, label: agentsStore.backendLabel(b.backend) })
   }
   return list
 })
