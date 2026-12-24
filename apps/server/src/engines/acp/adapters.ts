@@ -28,8 +28,8 @@ export const ACP_ADAPTERS: Record<AcpBackendId, AcpAdapterSpec> = {
   },
   agy: {
     id: "agy",
-    label: "Antigravity (AGY)",
-    shortName: "AGY",
+    label: "Antigravity",
+    shortName: "AG",
     color: "#8b5cf6",
     order: 30,
     defaultCommand: "agy",

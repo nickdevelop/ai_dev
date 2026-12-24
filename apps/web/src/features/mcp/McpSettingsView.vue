@@ -99,13 +99,13 @@ const serversTableRef = ref<any>(null)
 const expandedBuiltinSlugs = ref<Record<string, boolean>>({})
 
 // Services Master-Detail state
-const serviceKindFilter = ref<'all' | 'internal' | 'external'>('all')
+const serviceKindFilter = ref<'all' | 'builtin' | 'external'>('all')
 const serviceSearch = ref('')
 const selectedServiceSlug = ref<string>('')
 
 // All Tools Explorer state
 const toolSearch = ref('')
-const toolKindFilter = ref<'all' | 'internal' | 'external'>('all')
+const toolKindFilter = ref<'all' | 'builtin' | 'external'>('all')
 const toolEnabledFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 const editingToolCtx = ref<{ server: McpServer; tool: McpToolSummary } | null>(null)
 const inspectingToolCtx = ref<{ serverName: string; tool: McpToolSummary } | null>(null)
@@ -206,8 +206,8 @@ const syncedAgentsCount = computed(
 const filteredServices = computed(() => {
   const kw = serviceSearch.value.trim().toLowerCase()
   return mcpStore.servers.filter((s) => {
-    if (serviceKindFilter.value === 'internal' && s.kind !== 'internal') return false
-    if (serviceKindFilter.value === 'external' && s.kind === 'internal') return false
+    if (serviceKindFilter.value === 'builtin' && s.kind !== 'builtin') return false
+    if (serviceKindFilter.value === 'external' && s.kind === 'builtin') return false
     if (!kw) return true
     return (
       s.name.toLowerCase().includes(kw) ||
@@ -262,8 +262,8 @@ const allAggregatedTools = computed<AggregatedToolRow[]>(() => {
 const filteredTools = computed(() => {
   const kw = toolSearch.value.trim().toLowerCase()
   return allAggregatedTools.value.filter((row) => {
-    if (toolKindFilter.value === 'internal' && row.server.kind !== 'internal') return false
-    if (toolKindFilter.value === 'external' && row.server.kind === 'internal') return false
+    if (toolKindFilter.value === 'builtin' && row.server.kind !== 'builtin') return false
+    if (toolKindFilter.value === 'external' && row.server.kind === 'builtin') return false
     if (toolEnabledFilter.value === 'enabled' && !row.enabled) return false
     if (toolEnabledFilter.value === 'disabled' && row.enabled) return false
     if (!kw) return true
@@ -678,7 +678,7 @@ function statusDotClass(status: string): string {
               block
               :options="[
                 { label: '全部', value: 'all' },
-                { label: '内置', value: 'internal' },
+                { label: '内置', value: 'builtin' },
                 { label: '外部', value: 'external' },
               ]"
             />
@@ -711,7 +711,7 @@ function statusDotClass(status: string): string {
                 </span>
               </div>
               <div class="service-item-sub font-mono">
-                {{ srv.kind === 'internal' ? 'builtin' : srv.transport }} · {{ srv.slug }}
+                {{ srv.kind === 'builtin' ? 'builtin' : srv.transport }} · {{ srv.slug }}
               </div>
             </button>
 
@@ -730,7 +730,7 @@ function statusDotClass(status: string): string {
                   <el-tag
                     :class="[
                       'entity-chip',
-                      activeService.kind === 'internal'
+                      activeService.kind === 'builtin'
                         ? 'entity-chip--mcp-internal'
                         : activeService.transport === 'http'
                           ? 'entity-chip--transport-http'
@@ -740,7 +740,7 @@ function statusDotClass(status: string): string {
                     disable-transitions
                   >
                     {{
-                      activeService.kind === 'internal'
+                      activeService.kind === 'builtin'
                         ? '内置'
                         : activeService.transport === 'http'
                           ? 'HTTP'
@@ -753,7 +753,7 @@ function statusDotClass(status: string): string {
                 </div>
                 <p class="service-detail-desc">
                   {{ activeService.description || '无描述' }}
-                  <template v-if="activeService.kind !== 'internal'">
+                  <template v-if="activeService.kind !== 'builtin'">
                     ·
                     <code class="font-mono">
                       {{
@@ -767,8 +767,21 @@ function statusDotClass(status: string): string {
               </div>
 
               <div class="service-detail-actions">
-                <template v-if="activeService.kind === 'internal'">
-                  <el-button size="small" @click="router.push('/org/memories')">管理记忆库</el-button>
+                <template v-if="activeService.kind === 'builtin'">
+                  <el-button
+                    v-if="activeService.slug === 'knowledge'"
+                    size="small"
+                    @click="router.push('/knowledge')"
+                  >
+                    管理知识库
+                  </el-button>
+                  <el-button
+                    v-else-if="activeService.slug === 'memory'"
+                    size="small"
+                    @click="router.push('/org/memories')"
+                  >
+                    管理记忆库
+                  </el-button>
                 </template>
                 <template v-else>
                   <el-button
@@ -820,7 +833,7 @@ function statusDotClass(status: string): string {
               size="small"
               :options="[
                 { label: '全部来源', value: 'all' },
-                { label: '内置', value: 'internal' },
+                { label: '内置', value: 'builtin' },
                 { label: '外部', value: 'external' },
               ]"
             />

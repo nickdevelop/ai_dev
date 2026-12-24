@@ -12,7 +12,7 @@ interface StoreData {
 
 const DEFAULT_LOCAL_CONNECTION: ServerConnection = {
   id: 'local',
-  name: '本地内置服务',
+  name: '本地',
   type: 'local',
   createdAt: Date.now(),
 }
@@ -33,9 +33,13 @@ export class ConnectionStore {
         const raw = fs.readFileSync(this.filePath, 'utf-8')
         const parsed = JSON.parse(raw) as Partial<StoreData>
         let connections = Array.isArray(parsed.connections) ? [...parsed.connections] : []
-        // Ensure default local connection exists
+        // Ensure default local connection exists and migrate legacy default name
         if (!connections.some((c) => c.id === 'local')) {
           connections = [DEFAULT_LOCAL_CONNECTION, ...connections]
+        } else {
+          connections = connections.map((c) =>
+            c.id === 'local' && c.name === '本地内置服务' ? { ...c, name: '本地' } : c,
+          )
         }
         const validIds = new Set(connections.map((c) => c.id))
         const activeId = parsed.activeId && validIds.has(parsed.activeId)
@@ -223,7 +227,7 @@ export class ConnectionStore {
 
     const newConn: ServerConnection = {
       id,
-      name: input.name.trim() || (input.type === 'local' ? '本地内置服务' : '远程服务器'),
+      name: input.name.trim() || (input.type === 'local' ? '本地' : '远程服务器'),
       type: input.type,
       url: input.type === 'remote' ? (input.url?.trim() || '') : undefined,
       token: tokenToStore,

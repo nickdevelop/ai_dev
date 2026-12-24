@@ -147,7 +147,7 @@ export class McpService {
     const agents = [
       {
         backend: "builtin",
-        label: "内置助手 (Pi)",
+        label: "内置助手",
         supportsMcp: true,
         status: {
           synced: true,
@@ -167,7 +167,7 @@ export class McpService {
       },
       {
         backend: "agy",
-        label: "Antigravity (AGY)",
+        label: "Antigravity",
         supportsMcp: true,
         status: {
           synced: Boolean(cfg.syncedAgents.agy?.synced),
@@ -234,7 +234,7 @@ export class McpService {
     this.saveGatewayConfig(cfg);
     return {
       backend,
-      label: backend === "opencode" ? "OpenCode" : backend === "agy" ? "Antigravity (AGY)" : backend,
+      label: backend === "opencode" ? "OpenCode" : backend === "agy" ? "Antigravity" : backend,
       supportsMcp: true,
       status: cfg.syncedAgents[backend],
     };

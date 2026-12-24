@@ -390,7 +390,14 @@ export class KnowledgeService {
       throw new Error("already_exists");
     }
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, content, "utf-8");
+    const tmpPath = `${abs}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmpPath, content, "utf-8");
+      renameSync(tmpPath, abs);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
     return this.readDoc(clean, norm);
   }
 

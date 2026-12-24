@@ -1,7 +1,7 @@
 import { get, mutate } from './client'
 
 export type McpTransport = 'stdio' | 'http' | 'builtin'
-export type McpKind = 'internal' | 'external'
+export type McpKind = 'builtin' | 'external'
 export type McpStatus = 'connected' | 'disconnected' | 'disabled' | 'error'
 
 export interface McpToolSummary {

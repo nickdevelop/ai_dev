@@ -240,8 +240,12 @@ export const useKnowledgeStore = defineStore('knowledge', {
       this.saveError = ''
       try {
         const saved = await saveKnowledgeDoc(slug, { path, content })
-        this.activeDoc = saved
-        this.draftContent = saved.content
+        if (this.activeKbSlug === slug && this.activeDocPath === path) {
+          this.activeDoc = saved
+          if (this.draftContent === content) {
+            this.draftContent = saved.content
+          }
+        }
         await this.loadTree(slug)
         return saved
       } catch (err) {

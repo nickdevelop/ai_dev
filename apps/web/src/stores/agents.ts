@@ -98,7 +98,8 @@ export const useAgentsStore = defineStore('agents', {
     backendEnabledFor:
       (state) =>
       (backend: BackendId | string): boolean =>
-        state.backends.find((entry) => entry.backend === backend)?.enabled ?? true,
+        state.backends.find((entry) => entry.backend === backend)?.enabled ??
+        backend === 'builtin',
   },
 
   actions: {

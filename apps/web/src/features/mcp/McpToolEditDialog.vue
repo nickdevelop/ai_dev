@@ -93,7 +93,7 @@ async function handleSave() {
           </div>
           <div class="tool-readonly-row">
             <span class="tool-readonly-label">默认暴露名</span>
-            <code class="font-mono">{{ tool.kind === 'internal' ? tool.rawName : `${serverSlug}__${tool.rawName}` }}</code>
+            <code class="font-mono">{{ tool.kind === 'builtin' ? tool.rawName : `${serverSlug}__${tool.rawName}` }}</code>
           </div>
           <div class="tool-readonly-row">
             <span class="tool-readonly-label">原始描述</span>

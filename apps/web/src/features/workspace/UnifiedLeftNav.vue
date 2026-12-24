@@ -208,6 +208,13 @@ async function handleDeleteRecent(item: { projectId: number; id: string; title?:
   emit('delete-session', item.projectId, item.id)
 }
 
+const activeConnectionName = computed(() => {
+  if (!isDesktop.value) return '连接'
+  const activeId = desktopStatus.value?.activeConnectionId
+  const match = connections.value.find((c) => c.id === activeId)
+  return match?.name?.trim() || '本地'
+})
+
 function isConnectionOpened(id: string): boolean {
   return openConnectionIds.value.includes(id)
 }
@@ -480,11 +487,11 @@ async function handleLogoutClick() {
           <button
             type="button"
             class="footer-btn"
-            title="切换本地或远程服务连接"
+            :title="`当前连接：${activeConnectionName}（点击切换本地或远程服务连接）`"
             data-test="footer-connect-btn"
           >
             <span class="status-dot-sm" />
-            <span>连接</span>
+            <span class="footer-btn-label">{{ activeConnectionName }}</span>
           </button>
         </template>
 
@@ -804,7 +811,9 @@ async function handleLogoutClick() {
 
 .footer-btn {
   flex: 1;
+  min-width: 0;
   height: 28px;
+  padding: 0 6px;
   border: none;
   background: transparent;
   border-radius: var(--radius);
@@ -816,6 +825,12 @@ async function handleLogoutClick() {
   font-size: var(--text-size-12);
   color: var(--color-text-muted);
   transition: background-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.footer-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .footer-btn:hover:not(:disabled) {

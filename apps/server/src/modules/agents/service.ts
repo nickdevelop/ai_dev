@@ -119,7 +119,7 @@ export class AgentRegistryService {
       .insert(agentConfigs)
       .values({
         backend,
-        enabled: true,
+        enabled: backend === "builtin",
         path: "",
         mode: backend === "builtin" ? "embedded" : "acp",
         idleTimeoutMinutes: 30,
@@ -204,7 +204,7 @@ export class AgentRegistryService {
           backend: "builtin",
           capabilities: getBackendCapabilities("builtin"),
           enabled: cfg.enabled,
-          label: "内置助手 (Pi)",
+          label: "内置助手",
           order: 10,
           tone: "primary",
           color: "#10b981",

@@ -64,7 +64,7 @@ async function saveDoc(contentOverride?: string) {
 
 function onSaveToolbarClick() {
   if (store.viewMode === 'source' && codeViewRef.value) {
-    codeViewRef.value.save()
+    void saveDoc(codeViewRef.value.getDraftContent())
     return
   }
   void saveDoc()
@@ -283,7 +283,7 @@ async function onDeleteActiveDoc() {
         v-else
         ref="codeViewRef"
         :key="`${store.activeDoc.kbSlug}:${store.activeDoc.path}`"
-        :content="store.activeDoc.content"
+        :content="store.draftContent"
         :file-path="store.activeDoc.path"
         :editable="true"
         :saving="store.savingDoc"

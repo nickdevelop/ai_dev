@@ -37,7 +37,7 @@ export const useMcpStore = defineStore('mcp', {
   getters: {
     servers: (state): McpServer[] => state.overview?.servers ?? [],
     internalServers: (state): McpServer[] =>
-      (state.overview?.servers ?? []).filter((s) => s.kind === 'internal'),
+      (state.overview?.servers ?? []).filter((s) => s.kind === 'builtin'),
     externalServers: (state): McpServer[] =>
       (state.overview?.servers ?? []).filter((s) => s.kind === 'external'),
     selectableServers: (state): McpServer[] =>
