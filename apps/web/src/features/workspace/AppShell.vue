@@ -197,6 +197,7 @@ const missingProject = computed(
 )
 const routeViewKey = computed(() => {
   if (route.meta.chat === true) return 'chat-workbench'
+  if (route.meta.org === true) return 'org-workbench'
   if (route.name === 'session-new' || route.name === 'session-new-global') {
     // 新建会话表单使用单一全局缓存，项目切换不应产生多个 KeepAlive 实例。
     return 'new-session'

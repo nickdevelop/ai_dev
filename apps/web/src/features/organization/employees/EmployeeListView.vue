@@ -80,7 +80,7 @@ function syncRouteState() {
 }
 
 const selectableBackends = computed(() => {
-  const list = [{ id: 'llm', label: '通用大模型 (对话)' }]
+  const list: { id: string; label: string }[] = []
   for (const b of agentsStore.backends || []) {
     if (b.enabled !== false) list.push({ id: b.backend, label: b.label || b.backend })
   }
@@ -114,7 +114,7 @@ const filteredEmployees = computed(() => {
     )
   }
   if (backendFilter.value !== 'all') {
-    list = list.filter((r) => (r.backend || 'llm') === backendFilter.value)
+    list = list.filter((r) => (r.backend || 'builtin') === backendFilter.value)
   }
   return list
 })
@@ -291,7 +291,7 @@ const emptyHint = computed(() =>
             <el-table-column label="执行引擎" width="156">
               <template #default="{ row }">
                 <span class="engine-chip">
-                  <BackendIcon :backend="row.backend || 'llm'" class="engine-icon" />
+                  <BackendIcon :backend="row.backend || 'builtin'" class="engine-icon" />
                   <span class="truncate">{{ row.backend || '对话' }}</span>
                 </span>
               </template>

@@ -5,13 +5,13 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import type { AgentRole, CreateRolePayload, UpdateRolePayload } from '../../../api/roles'
 import { useRolesStore } from '../../../stores/roles'
 import { usePromptsStore } from '../../../stores/prompts'
-import { useModelsStore } from '../../../stores/models'
 import { useAgentsStore } from '../../../stores/agents'
+import { listAgentBackendModels, type ModelInfo } from '../../../api/agents'
 import BackendIcon from '../../../shared/components/BackendIcon.vue'
 import EntityFormDialog from '../../../shared/components/EntityFormDialog.vue'
 import SearchableSelect from '../../../shared/components/SearchableSelect.vue'
 import type { SelectOption } from '../../../shared/composables/useSearchableOptions'
-import { modelOptionsByModelId } from '../../../shared/utils/modelOptions'
+import { modelSelectOption } from '../../../shared/utils/modelOptions'
 
 const props = defineProps<{
   employee?: AgentRole | null
@@ -24,7 +24,6 @@ const emit = defineEmits<{
 
 const rolesStore = useRolesStore()
 const promptsStore = usePromptsStore()
-const modelsStore = useModelsStore()
 const agentsStore = useAgentsStore()
 
 const defaultColors = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#06b6d4']
@@ -32,11 +31,13 @@ const defaultColors = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
 const previewExpanded = ref(false)
+const agentModels = ref<ModelInfo[]>([])
+const loadingAgentModels = ref(false)
 
 const form = reactive({
   name: '',
   description: '',
-  backend: 'llm',
+  backend: '',
   model: '',
   color: defaultColors[0],
   promptSource: 'prompt' as 'prompt' | 'custom',
@@ -82,14 +83,20 @@ const rolePromptOptions = computed<SelectOption<number>[]>(() =>
 )
 
 const selectableBackends = computed(() => {
-  const list = [{ id: 'llm', label: '通用大模型 (对话)' }]
+  const list: { id: string; label: string }[] = []
   for (const b of agentsStore.backends || []) {
     if (b.enabled !== false) list.push({ id: b.backend, label: b.label || b.backend })
   }
   return list
 })
 
-const llmModelOptions = computed(() => modelOptionsByModelId(modelsStore.services))
+const defaultBackendId = computed(() => selectableBackends.value[0]?.id || 'builtin')
+
+const agentModelOptions = computed<SelectOption<string>[]>(() =>
+  agentModels.value.map((m) =>
+    modelSelectOption(m.id, { name: m.name, modelId: m.id }, m.provider),
+  ),
+)
 
 const promptSourceOptions = [
   { label: '提示词库', value: 'prompt' },
@@ -102,10 +109,30 @@ const selectedPromptPreview = computed(() => {
   return p ? p.content : ''
 })
 
+let modelLoadSeq = 0
+
+async function loadAgentModels(backendId: string) {
+  const seq = ++modelLoadSeq
+  if (!backendId) {
+    agentModels.value = []
+    return
+  }
+  loadingAgentModels.value = true
+  try {
+    const res = await listAgentBackendModels(backendId)
+    if (seq !== modelLoadSeq) return
+    agentModels.value = (res.models ?? []).filter((m) => m.enabled !== false)
+  } catch {
+    if (seq !== modelLoadSeq) return
+    agentModels.value = []
+  } finally {
+    if (seq === modelLoadSeq) loadingAgentModels.value = false
+  }
+}
+
 onMounted(async () => {
   await Promise.all([
     promptsStore.prompts.length === 0 ? promptsStore.loadPrompts() : Promise.resolve(),
-    modelsStore.services.length === 0 ? modelsStore.load() : Promise.resolve(),
     agentsStore.backends.length === 0 ? agentsStore.loadBackends() : Promise.resolve(),
   ])
   initForm()
@@ -118,20 +145,25 @@ watch(
 )
 
 function selectBackend(backend: string) {
-  if (form.backend === backend) return
   form.backend = backend
   form.model = ''
   formRef.value?.clearValidate(['model'])
+  void loadAgentModels(backend)
 }
 
 function initForm() {
   formRef.value?.clearValidate()
   previewExpanded.value = false
   if (props.employee) {
+    const rawBackend = props.employee.backend?.trim() || ''
+    const isValidAgent =
+      rawBackend !== '' &&
+      rawBackend !== 'llm' &&
+      selectableBackends.value.some((b) => b.id === rawBackend)
     form.name = props.employee.name || ''
     form.description = props.employee.description || ''
-    form.backend = props.employee.backend || 'llm'
-    form.model = props.employee.model || ''
+    form.backend = isValidAgent ? rawBackend : defaultBackendId.value
+    form.model = isValidAgent ? props.employee.model || '' : ''
     form.color = props.employee.color || defaultColors[0]
     if (props.employee.promptId && props.employee.promptId > 0) {
       form.promptSource = 'prompt'
@@ -142,16 +174,18 @@ function initForm() {
       form.promptId = 0
       form.customPrompt = props.employee.systemPrompt || ''
     }
+    void loadAgentModels(form.backend)
     return
   }
   form.name = ''
   form.description = ''
-  form.backend = 'llm'
+  form.backend = defaultBackendId.value
   form.model = ''
   form.color = defaultColors[(rolesStore.roles || []).length % defaultColors.length]
   form.promptSource = rolePrompts.value.length > 0 ? 'prompt' : 'custom'
   form.promptId = rolePrompts.value.length > 0 ? rolePrompts.value[0].id : 0
   form.customPrompt = ''
+  void loadAgentModels(form.backend)
 }
 
 async function handleSubmit() {
@@ -273,21 +307,15 @@ async function handleSubmit() {
             </el-select>
           </el-form-item>
 
-          <el-form-item v-if="form.backend === 'llm'" label="运行模型" prop="model">
+          <el-form-item label="运行模型" prop="model">
             <SearchableSelect
               v-model="form.model"
               class="w-full"
-              placeholder="请选择运行模型"
-              no-data-text="没有可用的对话模型"
+              :loading="loadingAgentModels"
+              :placeholder="loadingAgentModels ? '正在加载模型列表…' : '请选择运行模型'"
+              no-data-text="该 Agent 暂无可用模型，请先在设置中同步"
               data-test="select-employee-model"
-              :options="llmModelOptions"
-            />
-          </el-form-item>
-
-          <el-form-item v-else label="运行模型" prop="model">
-            <el-input
-              v-model="form.model"
-              placeholder="填写 CLI 模型名（如 sonnet / gpt-5）"
+              :options="agentModelOptions"
             />
           </el-form-item>
         </div>
