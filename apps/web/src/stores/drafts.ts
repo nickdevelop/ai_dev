@@ -124,36 +124,48 @@ const defaultTaskCreateDraft = (): TaskCreateDraft => ({
   customCronExpr: '0 9 * * *',
 })
 
-function draftKeyForProject(projectId?: number | null): string {
-  return projectId !== null && projectId !== undefined ? `p-${projectId}` : 'global'
+function pickLegacyNewSessionDraft(
+  stored: PersistedNewSessionDrafts | Record<string, NewSessionDraft> | null,
+): NewSessionDraft | null {
+  if (!stored || typeof stored !== 'object') return null
+  if ('drafts' in stored && typeof (stored as PersistedNewSessionDrafts).drafts === 'object') {
+    const persisted = stored as PersistedNewSessionDrafts
+    const drafts = persisted.drafts ?? {}
+    const lastId = persisted.lastProjectId ?? null
+    const candidate =
+      drafts['global'] ??
+      (lastId !== null && lastId !== undefined ? drafts[`p-${lastId}`] : undefined) ??
+      Object.values(drafts)[0] ??
+      null
+    if (!candidate) return null
+    return {
+      ...candidate,
+      projectId:
+        candidate.projectId !== null && candidate.projectId !== undefined
+          ? candidate.projectId
+          : lastId,
+    }
+  }
+  const drafts = stored as Record<string, NewSessionDraft>
+  return drafts['global'] ?? Object.values(drafts)[0] ?? null
 }
 
+// 新建会话表单只保留一份全局缓存，不再按项目拆成多份草稿。
 function loadInitialNewSessionDrafts(): { drafts: Record<string, NewSessionDraft>; lastProjectId: number | null } {
   const stored = loadPersistedJson<PersistedNewSessionDrafts | Record<string, NewSessionDraft> | null>(
     NEW_SESSION_STORAGE_KEY,
     null,
   )
-  if (stored && typeof stored === 'object') {
-    if ('drafts' in stored && typeof (stored as PersistedNewSessionDrafts).drafts === 'object') {
-      const persisted = stored as PersistedNewSessionDrafts
-      return {
-        drafts: persisted.drafts ?? {},
-        lastProjectId: persisted.lastProjectId ?? null,
-      }
-    }
-    // If stored directly as record
-    return { drafts: stored as Record<string, NewSessionDraft>, lastProjectId: null }
+  let candidate = pickLegacyNewSessionDraft(stored)
+  if (!candidate) {
+    const legacy = loadPersistedJson<NewSessionDraft | null>(LEGACY_NEW_SESSION_STORAGE_KEY, null)
+    candidate = legacy && typeof legacy === 'object' ? legacy : null
   }
-  // Fallback to legacy single draft if present
-  const legacy = loadPersistedJson<NewSessionDraft | null>(LEGACY_NEW_SESSION_STORAGE_KEY, null)
-  if (legacy && typeof legacy === 'object') {
-    const k = draftKeyForProject(legacy.projectId)
-    return {
-      drafts: { [k]: legacy },
-      lastProjectId: legacy.projectId ?? null,
-    }
+  const globalDraft = normalizeNewSessionDraft(candidate ?? defaultNewSessionDraft(null))
+  return {
+    drafts: { global: globalDraft },
+    lastProjectId: globalDraft.projectId ?? null,
   }
-  return { drafts: {}, lastProjectId: null }
 }
 
 export const useDraftsStore = defineStore('drafts', {
@@ -174,58 +186,32 @@ export const useDraftsStore = defineStore('drafts', {
   },
 
   getters: {
-    // Backward compatibility getter: returns the active/last edited new-session draft
+    // Backward compatibility getter: returns the single global new-session draft
     newSessionDraft: (state): NewSessionDraft => {
-      if (state.lastNewSessionProjectId !== null && state.lastNewSessionProjectId !== undefined) {
-        const activeKey = draftKeyForProject(state.lastNewSessionProjectId)
-        if (state.newSessionDrafts[activeKey]) {
-          return normalizeNewSessionDraft(state.newSessionDrafts[activeKey])
-        }
-        return defaultNewSessionDraft(state.lastNewSessionProjectId)
-      }
-      if (state.newSessionDrafts['global']) {
-        return normalizeNewSessionDraft(state.newSessionDrafts['global'])
-      }
-      // If any project draft exists, return the first one
-      const keys = Object.keys(state.newSessionDrafts)
-      if (keys.length > 0 && state.newSessionDrafts[keys[0]]) {
-        return normalizeNewSessionDraft(state.newSessionDrafts[keys[0]])
-      }
-      return defaultNewSessionDraft(null)
+      const stored = state.newSessionDrafts['global']
+      return stored ? normalizeNewSessionDraft(stored) : defaultNewSessionDraft(null)
     },
   },
 
   actions: {
-    // --- New Session Draft Actions (Per-Project & Global) ---
-    getNewSessionDraft(projectId?: number | null): NewSessionDraft {
-      const key = draftKeyForProject(projectId)
-      const stored = this.newSessionDrafts[key]
-      return stored ? normalizeNewSessionDraft(stored) : defaultNewSessionDraft(projectId ?? null)
+    // --- New Session Draft Actions (Single Global Cache) ---
+    getNewSessionDraft(_projectId?: number | null): NewSessionDraft {
+      const stored = this.newSessionDrafts['global']
+      return stored ? normalizeNewSessionDraft(stored) : defaultNewSessionDraft(null)
     },
 
-    setNewSessionDraft(patch: Partial<NewSessionDraft>, explicitProjectId?: number | null) {
-      const targetProjectId =
-        explicitProjectId !== undefined
-          ? explicitProjectId
-          : patch.projectId !== undefined
-            ? patch.projectId
-            : this.lastNewSessionProjectId
-
-      const key = draftKeyForProject(targetProjectId)
-      const current = this.getNewSessionDraft(targetProjectId)
+    setNewSessionDraft(patch: Partial<NewSessionDraft>, _explicitProjectId?: number | null) {
+      const current = this.getNewSessionDraft(null)
+      const nextProjectId =
+        patch.projectId !== undefined ? patch.projectId : current.projectId
       const updated: NewSessionDraft = {
         ...current,
         ...patch,
-        projectId: targetProjectId ?? null,
+        projectId: nextProjectId ?? null,
       }
 
-      this.newSessionDrafts = {
-        ...this.newSessionDrafts,
-        [key]: updated,
-      }
-      if (targetProjectId !== null && targetProjectId !== undefined) {
-        this.lastNewSessionProjectId = targetProjectId
-      }
+      this.newSessionDrafts = { global: updated }
+      this.lastNewSessionProjectId = updated.projectId
 
       persistJson(NEW_SESSION_STORAGE_KEY, {
         drafts: this.newSessionDrafts,
@@ -234,27 +220,20 @@ export const useDraftsStore = defineStore('drafts', {
     },
 
     setActiveNewSessionProject(projectId: number | null) {
-      if (this.lastNewSessionProjectId === projectId) return
-      this.lastNewSessionProjectId = projectId
-      persistJson(NEW_SESSION_STORAGE_KEY, {
-        drafts: this.newSessionDrafts,
-        lastProjectId: this.lastNewSessionProjectId,
-      })
+      const current = this.getNewSessionDraft(null)
+      if (current.projectId === projectId) return
+      this.setNewSessionDraft({ projectId }, null)
     },
 
-    clearNewSessionDraft(projectId?: number | null) {
-      const targetProjectId =
-        projectId !== undefined ? projectId : this.lastNewSessionProjectId
-      const key = draftKeyForProject(targetProjectId)
-
-      if (this.newSessionDrafts[key]) {
-        const next = { ...this.newSessionDrafts }
-        delete next[key]
-        this.newSessionDrafts = next
+    clearNewSessionDraft(_projectId?: number | null) {
+      const current = this.getNewSessionDraft(null)
+      // 仅清空输入内容，保留用户此前选中的项目，避免下次进入时丢失项目上下文。
+      const cleared = {
+        ...defaultNewSessionDraft(current.projectId ?? null),
+        worktreeId: current.worktreeId ?? 0,
       }
-      if (this.lastNewSessionProjectId === targetProjectId || projectId === undefined) {
-        this.lastNewSessionProjectId = null
-      }
+      this.newSessionDrafts = { global: cleared }
+      this.lastNewSessionProjectId = cleared.projectId
 
       persistJson(NEW_SESSION_STORAGE_KEY, {
         drafts: this.newSessionDrafts,

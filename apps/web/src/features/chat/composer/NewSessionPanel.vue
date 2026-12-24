@@ -99,16 +99,14 @@ const resolveRouteProjectId = (): number | null => {
   return null
 }
 
-// 关联项目只认显式入口：路由（项目行的「新建会话」、或恢复的新建会话 Tab）带来哪个项目
-// 就填哪个，其余入口一律留空由用户自己选。这里过去会回退到「上次编辑过草稿的项目」，
-// 结果是用户没选过任何项目也会把会话建到另一个项目里。
-const initialProjectId = resolveRouteProjectId()
-
-// 输入框内容（文本、附件、评论卡片、引用标签）始终作为全局草稿读写，不绑定到具体项目；
-// 只有 Git 工作树（worktreeId）属于项目维度状态。
+// 新建会话使用单一全局缓存：输入内容与「已选项目」都保存在全局草稿里。
+// 仅当路由显式携带项目（项目行按钮/直接链接）时才覆盖缓存中的项目选择。
 const initialDraft = draftsStore.getNewSessionDraft(null)
-const initialWorktreeDraft =
-  initialProjectId !== null ? draftsStore.getNewSessionDraft(initialProjectId) : null
+const routeProjectId = resolveRouteProjectId()
+const initialProjectId = routeProjectId ?? initialDraft.projectId ?? null
+if (routeProjectId !== null && initialDraft.projectId !== routeProjectId) {
+  draftsStore.setNewSessionDraft({ projectId: routeProjectId }, null)
+}
 
 let isRestoringDraft = false
 
@@ -208,7 +206,11 @@ const textareaPlaceholder = computed(() => {
 })
 
 const selectedProjectId = ref<number | null>(initialProjectId)
-const selectedWorktreeId = ref<number>(initialWorktreeDraft?.worktreeId ?? 0)
+const selectedWorktreeId = ref<number>(
+  routeProjectId !== null && initialDraft.projectId !== routeProjectId
+    ? 0
+    : (initialDraft.worktreeId ?? 0),
+)
 
 watch(
   [selectedProjectId, selectedWorktreeId],
@@ -222,8 +224,16 @@ watch(
 )
 
 onActivated(() => {
+  // 单个缓存实例被复用时，以全局草稿中的项目与输入内容为准。
+  const draft = draftsStore.getNewSessionDraft(null)
+  const cachedProjectId = draft.projectId ?? null
+  if (cachedProjectId !== selectedProjectId.value) {
+    selectedProjectId.value = cachedProjectId
+  }
+  if ((draft.messageText ?? '') !== messageText.value) {
+    messageText.value = draft.messageText ?? ''
+  }
   if (selectedProjectId.value !== null) {
-    draftsStore.setActiveNewSessionProject(Number(selectedProjectId.value))
     workspaceDock.setSessionScope(Number(selectedProjectId.value), selectedWorktreeId.value ?? 0)
   }
 })
@@ -384,25 +394,23 @@ function onManageWorktrees() {
 // 这里只准备各自的 SelectOption 列表。
 
 // A kept-alive panel keeps its watchers while another page is shown; it must
-// not follow route changes made for that page.
+// not follow route changes made for that page. 只有显式携带项目的
+// session-new 路由才覆盖项目选择；global 路由保留全局缓存里的项目。
 const isNewSessionRouteActive = () =>
   route?.name === 'session-new' || route?.name === 'session-new-global'
 
 watch(
-  () => [props.projectId, route?.params?.projectId],
-  ([propId, routeId], oldVal) => {
+  () => [route?.name, route?.params?.projectId],
+  () => {
     if (!isNewSessionRouteActive()) return
-    const candidate = propId ?? routeId
-    if (candidate === undefined || candidate === null || candidate === '') {
-      // 路由不再指向任何项目（空白新建会话入口）→ 表单也必须空着。以前这里对空值
-      // 直接 return，KeepAlive 里残留的项目会留在表单上而 URL 已不含项目。
-      if (oldVal) selectedProjectId.value = null
-      return
+    if (route?.name !== 'session-new') return
+    const raw = route?.params?.projectId
+    if (raw === undefined || raw === null || raw === '') return
+    const num = Number(raw)
+    if (!isNaN(num) && selectedProjectId.value !== num) {
+      selectedProjectId.value = num
     }
-    const num = Number(candidate)
-    if (!isNaN(num)) selectedProjectId.value = num
   },
-  { immediate: true },
 )
 
 const selectedBackend = ref<BackendId | ''>('')
@@ -499,38 +507,57 @@ async function runPrewarmIfSupported() {
 }
 
 watch(selectedProjectId, (newId, oldId) => {
-  if (oldId !== null && oldId !== undefined && oldId !== newId) {
-    draftsStore.setNewSessionDraft({ worktreeId: selectedWorktreeId.value }, oldId)
+  // 切换项目不得改动 Agent 选择与输入框全局内容；只同步项目选择、工作树与路由。
+  if (newId !== oldId) {
+    selectedWorktreeId.value = 0
   }
-
-  // 切换项目不得改动 Agent 选择与输入框全局内容，仅同步项目维度状态（工作树与路由）。
-  isRestoringDraft = true
-  draftsStore.setActiveNewSessionProject(newId === null ? null : Number(newId))
-  const targetWorktreeDraft = newId !== null ? draftsStore.getNewSessionDraft(newId) : null
-  selectedWorktreeId.value = targetWorktreeDraft?.worktreeId ?? 0
+  draftsStore.setNewSessionDraft(
+    {
+      projectId: newId === null ? null : Number(newId),
+      worktreeId: selectedWorktreeId.value ?? 0,
+    },
+    null,
+  )
   if (newId && projectsStore.byId(Number(newId))?.isGit) {
     void worktreesStore.load(Number(newId)).then(clampWorktreeSelection)
   } else {
     selectedWorktreeId.value = 0
   }
-  void nextTick(() => {
-    isRestoringDraft = false
-  })
 
-  if (newId && Number(newId) !== Number(props.projectId) && isNewSessionRouteActive()) {
-    if (router && typeof router.replace === 'function') {
-      void router.replace({
-        name: 'session-new',
-        params: { projectId: String(newId) },
-      })
+  if (isNewSessionRouteActive() && router && typeof router.replace === 'function') {
+    if (newId !== null) {
+      if (route?.name !== 'session-new' || Number(route?.params?.projectId) !== Number(newId)) {
+        void router.replace({
+          name: 'session-new',
+          params: { projectId: String(newId) },
+        })
+      }
+    } else if (route?.name !== 'session-new-global') {
+      void router.replace({ name: 'session-new-global' })
     }
   }
 })
+
+watch(
+  () => draftsStore.getNewSessionDraft(null).projectId,
+  (projectId) => {
+    const next = projectId ?? null
+    if (next !== selectedProjectId.value) selectedProjectId.value = next
+  },
+)
 
 watch(messageText, (val) => {
   if (isRestoringDraft) return
   draftsStore.setNewSessionDraft({ messageText: val }, null)
 })
+
+watch(
+  () => draftsStore.getNewSessionDraft(null).messageText,
+  (val) => {
+    const next = val ?? ''
+    if (next !== messageText.value) messageText.value = next
+  },
+)
 
 watch(
   [attachedRolePrompt, attachedFlowPrompt, attachedSessions, attachedKnowledgeDocs],
@@ -551,8 +578,7 @@ watch(
 
 watch(selectedWorktreeId, (val) => {
   if (isRestoringDraft) return
-  if (selectedProjectId.value === null) return
-  draftsStore.setNewSessionDraft({ worktreeId: val }, selectedProjectId.value)
+  draftsStore.setNewSessionDraft({ worktreeId: val }, null)
 })
 
 const selectedCapabilities = computed(() =>

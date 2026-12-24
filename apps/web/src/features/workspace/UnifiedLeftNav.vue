@@ -38,6 +38,7 @@ const emit = defineEmits<{
   'open-projects-management': []
   'select-session': [projectId: number, sessionId: string]
   'new-session': [projectId?: number]
+  'new-session-for-project': [projectId: number]
   'delete-session': [projectId: number, sessionId: string]
   'open-project-settings': [projectId: number]
   logout: []
@@ -448,7 +449,7 @@ async function handleLogoutClick() {
           :show-task-sessions="showTaskSessions"
           @open-settings="emit('open-project-settings', $event)"
           @select-session="(pId, sId) => emit('select-session', pId, sId)"
-          @new-session="emit('new-session', $event)"
+          @new-session="emit('new-session-for-project', $event)"
           @delete-session="(pId, sId) => emit('delete-session', pId, sId)"
         />
       </section>

@@ -195,9 +195,14 @@ const rightDockStyle = computed(() => {
 const missingProject = computed(
   () => ready.value && projectId.value !== null && !projects.byId(projectId.value),
 )
-const routeViewKey = computed(() =>
-  route.meta.chat === true ? 'chat-workbench' : route.fullPath,
-)
+const routeViewKey = computed(() => {
+  if (route.meta.chat === true) return 'chat-workbench'
+  if (route.name === 'session-new' || route.name === 'session-new-global') {
+    // 新建会话表单使用单一全局缓存，项目切换不应产生多个 KeepAlive 实例。
+    return 'new-session'
+  }
+  return route.fullPath
+})
 
 const fullHeightPane = computed(() => route.meta.fullHeight === true)
 
@@ -334,9 +339,12 @@ function syncWorkspaceScope() {
   if (sessionId.value && projectId.value !== null) {
     const known = sessions.sessionById(sessionId.value)
     workspaceDock.setSessionScope(projectId.value, known?.worktreeId ?? 0, sessionId.value)
-  } else if (newSessionRoute.value && projectId.value !== null) {
-    const scoped = drafts.getNewSessionDraft(projectId.value)
-    workspaceDock.setSessionScope(projectId.value, scoped.worktreeId ?? 0)
+  } else if (newSessionRoute.value) {
+    const scoped = drafts.getNewSessionDraft(null)
+    const scopeProjectId = projectId.value ?? scoped.projectId ?? null
+    if (scopeProjectId !== null) {
+      workspaceDock.setSessionScope(scopeProjectId, scoped.worktreeId ?? 0)
+    }
   }
 }
 
@@ -492,16 +500,45 @@ function onCreated(sid: string, targetProjectId?: number) {
   void router.push({ name: 'session', params: { projectId: String(pId), sessionId: sid } })
 }
 
-function openNewSession(id?: number) {
-  if (id !== undefined && id !== null) {
-    const draft = drafts.getNewSessionDraft(id)
-    drafts.setActiveNewSessionProject(id)
-    workspaceDock.setSessionScope(id, draft.worktreeId ?? 0)
-    void router.push({ name: 'session-new', params: { projectId: String(id) } })
-    return
+function pushNewSessionRoute(projectId: number | null) {
+  if (projectId !== null) {
+    void router.push({ name: 'session-new', params: { projectId: String(projectId) } })
+  } else {
+    void router.push({ name: 'session-new-global' })
   }
-  drafts.setActiveNewSessionProject(null)
-  void router.push({ name: 'session-new-global' })
+}
+
+// 常规入口：仅在新建会话尚未选择项目时，用当前项目作为默认值；
+// 已选过项目则保留原有选择。
+function openNewSession(id?: number) {
+  const draft = drafts.getNewSessionDraft(null)
+  const hasSelectedProject = draft.projectId !== null && draft.projectId !== undefined
+  const targetProjectId = hasSelectedProject
+    ? Number(draft.projectId)
+    : id !== undefined && id !== null
+      ? Number(id)
+      : null
+  if (!hasSelectedProject && targetProjectId !== null) {
+    drafts.setNewSessionDraft({ projectId: targetProjectId }, null)
+  }
+  if (targetProjectId !== null) {
+    workspaceDock.setSessionScope(targetProjectId, draft.worktreeId ?? 0)
+  }
+  pushNewSessionRoute(targetProjectId)
+}
+
+// 项目行后的「新建会话」按钮：显式将新建会话的项目改为该按钮对应的项目。
+function openNewSessionForProject(projectId: number) {
+  const draft = drafts.getNewSessionDraft(null)
+  const patch: Partial<{ projectId: number | null; worktreeId: number }> = {
+    projectId: Number(projectId),
+  }
+  if (Number(draft.projectId) !== Number(projectId)) {
+    patch.worktreeId = 0
+  }
+  drafts.setNewSessionDraft(patch, null)
+  workspaceDock.setSessionScope(Number(projectId), patch.worktreeId ?? draft.worktreeId ?? 0)
+  pushNewSessionRoute(Number(projectId))
 }
 
 async function logout() {
@@ -533,6 +570,7 @@ async function logout() {
       @open-project-settings="openProjectSettings"
       @select-session="openSession"
       @new-session="openNewSession"
+      @new-session-for-project="openNewSessionForProject"
       @delete-session="onDeleteSession"
       @logout="logout"
       @resize-start="onSidebarResizerMouseDown"
