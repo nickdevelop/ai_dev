@@ -644,16 +644,16 @@ async function handleLogoutClick() {
 }
 
 .primary-nav {
-  padding: 2px 8px 4px;
+  padding: 4px 8px 8px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
 
 .nav-item {
-  height: 26px;
+  height: 32px;
   padding: 0 10px;
   border: none;
   background: transparent;
@@ -669,8 +669,8 @@ async function handleLogoutClick() {
   transition: background-color 0.12s ease-out, color 0.12s ease-out;
 }
 
-.nav-item:hover {
-  background: var(--color-surface);
+.nav-item:hover:not(.active) {
+  background: var(--color-accent-soft);
 }
 
 .nav-item.active {
@@ -716,10 +716,10 @@ async function handleLogoutClick() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 4px;
+  padding: 8px 4px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .nav-section {
@@ -791,7 +791,7 @@ async function handleLogoutClick() {
 .recent-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .proj-search-wrap {

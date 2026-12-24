@@ -94,11 +94,11 @@ const modelLabel = computed(() => {
 
 <template>
   <div
-    class="session-open px-1 py-1 rounded-[3px] cursor-pointer transition-colors border group/item"
+    class="session-open px-1 py-1.5 rounded-[3px] cursor-pointer transition-colors border group/item"
     :class="[
       isSelected
         ? 'selected bg-platform-primary-soft border-platform-primary border-l-2 border-l-[var(--color-accent,#4a8ad6)] border-t-transparent border-r-transparent border-b-transparent font-medium text-platform-text'
-        : 'border-transparent hover:bg-platform-surface text-platform-text',
+        : 'border-transparent hover:bg-platform-accent-soft text-platform-text',
     ]"
     role="button"
     tabindex="0"
@@ -108,9 +108,9 @@ const modelLabel = computed(() => {
     @keydown.space.prevent="emit('select', session.id)"
   >
     <!-- Rows 1-2: 2-line Title + Optional BOT source badge -->
-    <div class="session-row-top flex items-start gap-1.5 min-w-0">
+    <div class="session-row-top flex items-start gap-1.5 mb-0.5 min-w-0">
       <span
-        class="title line-clamp-2 break-words text-sm leading-tight font-medium text-platform-text flex-1 min-w-0"
+        class="title line-clamp-2 break-words text-sm leading-snug font-medium text-platform-text flex-1 min-w-0"
         :title="displayTitle"
       >
         {{ displayTitle }}
@@ -133,7 +133,7 @@ const modelLabel = computed(() => {
           <RunningIndicator v-if="isRunning" class="shrink-0" />
           <span
             v-if="props.projectName"
-            class="session-project text-2xs px-1.5 py-0 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            class="session-project text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="props.projectName"
             data-test="session-project"
           >
@@ -143,7 +143,7 @@ const modelLabel = computed(() => {
         <template v-else>
           <span
             v-if="props.worktreeLabel"
-            class="session-worktree flex items-center gap-1 text-2xs px-1.5 py-0 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            class="session-worktree flex items-center gap-1 text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="`工作树：${props.worktreeLabel}`"
             data-test="session-worktree"
           >
@@ -159,7 +159,7 @@ const modelLabel = computed(() => {
           <RunningIndicator v-if="isRunning" class="shrink-0" />
           <span
             v-if="modelLabel"
-            class="session-model text-2xs px-1.5 py-0 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            class="session-model text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="modelBase || modelFull"
             data-test="session-model"
           >
