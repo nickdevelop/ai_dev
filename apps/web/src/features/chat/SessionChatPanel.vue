@@ -118,78 +118,6 @@ const modelsStore = useModelsStore()
 const activeModelInfo = ref<ModelInfo | null>(null)
 const selectedThinkingLevel = ref('')
 
-const availableThinkingOptions = computed<string[]>(() => {
-  const info = activeModelInfo.value
-  const backend = activeSession.value?.backend
-  if (!info || !backend) return []
-  if (backend === 'builtin') {
-    return info.reasoning ? (info.thinkingLevels ?? info.variants ?? []) : []
-  }
-  return info.variants ?? []
-})
-
-watch(
-  [
-    activeModelInfo,
-    () => activeSession.value?.id,
-    () => activeSession.value?.backend,
-    () => activeSession.value?.thinkingLevel,
-    () => modelsStore.defaultThinkingLevel,
-  ],
-  ([info, , backend, sessionThinking, globalDefault]) => {
-    const opts =
-      backend === 'builtin'
-        ? info?.reasoning
-          ? (info.thinkingLevels ?? info.variants ?? [])
-          : []
-        : (info?.variants ?? [])
-    if (opts.length === 0) {
-      selectedThinkingLevel.value = ''
-      return
-    }
-    const rawHash = selectedModel.value.includes('#')
-      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
-      : ''
-    const preferred =
-      (selectedThinkingLevel.value && opts.includes(selectedThinkingLevel.value)
-        ? selectedThinkingLevel.value
-        : '') ||
-      sessionThinking ||
-      rawHash ||
-      info?.defaultThinkingLevel ||
-      (backend === 'builtin' ? globalDefault : opts[0])
-    selectedThinkingLevel.value = clampToOptions(opts, preferred)
-  },
-  { immediate: true },
-)
-
-watch(
-  () => activeSession.value?.id,
-  () => {
-    const info = activeModelInfo.value
-    const backend = activeSession.value?.backend
-    const opts =
-      backend === 'builtin'
-        ? info?.reasoning
-          ? (info.thinkingLevels ?? info.variants ?? [])
-          : []
-        : (info?.variants ?? [])
-    if (opts.length === 0) {
-      selectedThinkingLevel.value = ''
-      return
-    }
-    const rawHash = selectedModel.value.includes('#')
-      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
-      : ''
-    const preferred =
-      activeSession.value?.thinkingLevel ||
-      rawHash ||
-      info?.defaultThinkingLevel ||
-      (backend === 'builtin' ? modelsStore.defaultThinkingLevel : opts[0])
-    selectedThinkingLevel.value = clampToOptions(opts, preferred)
-  },
-)
-
 onMounted(() => {
   if (!modelsStore.services.length) {
     void modelsStore.loadDefaults()
@@ -610,6 +538,78 @@ const {
   activeSession,
   activeMessages,
 })
+
+const availableThinkingOptions = computed<string[]>(() => {
+  const info = activeModelInfo.value
+  const backend = activeSession.value?.backend
+  if (!info || !backend) return []
+  if (backend === 'builtin') {
+    return info.reasoning ? (info.thinkingLevels ?? info.variants ?? []) : []
+  }
+  return info.variants ?? []
+})
+
+watch(
+  [
+    activeModelInfo,
+    () => activeSession.value?.id,
+    () => activeSession.value?.backend,
+    () => activeSession.value?.thinkingLevel,
+    () => modelsStore.defaultThinkingLevel,
+  ],
+  ([info, , backend, sessionThinking, globalDefault]) => {
+    const opts =
+      backend === 'builtin'
+        ? info?.reasoning
+          ? (info.thinkingLevels ?? info.variants ?? [])
+          : []
+        : (info?.variants ?? [])
+    if (opts.length === 0) {
+      selectedThinkingLevel.value = ''
+      return
+    }
+    const rawHash = selectedModel.value.includes('#')
+      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
+      : ''
+    const preferred =
+      (selectedThinkingLevel.value && opts.includes(selectedThinkingLevel.value)
+        ? selectedThinkingLevel.value
+        : '') ||
+      sessionThinking ||
+      rawHash ||
+      info?.defaultThinkingLevel ||
+      (backend === 'builtin' ? globalDefault : opts[0])
+    selectedThinkingLevel.value = clampToOptions(opts, preferred)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => activeSession.value?.id,
+  () => {
+    const info = activeModelInfo.value
+    const backend = activeSession.value?.backend
+    const opts =
+      backend === 'builtin'
+        ? info?.reasoning
+          ? (info.thinkingLevels ?? info.variants ?? [])
+          : []
+        : (info?.variants ?? [])
+    if (opts.length === 0) {
+      selectedThinkingLevel.value = ''
+      return
+    }
+    const rawHash = selectedModel.value.includes('#')
+      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
+      : ''
+    const preferred =
+      activeSession.value?.thinkingLevel ||
+      rawHash ||
+      info?.defaultThinkingLevel ||
+      (backend === 'builtin' ? modelsStore.defaultThinkingLevel : opts[0])
+    selectedThinkingLevel.value = clampToOptions(opts, preferred)
+  },
+)
 // A cheap change signal for the log: a new entry changes the length, and a
 // streaming delta changes the text of an entry still open. Settled entries are
 // immutable, so watching only the open ones catches every visible change
