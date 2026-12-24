@@ -21,7 +21,10 @@ import {
   type ThinkingFormat,
   type ThinkingLevelMap,
 } from '../../api/models'
-import { formatThinkingLevelLabel, getSelectableThinkingLevels } from '../../shared/utils/thinkingLevels'
+import {
+  EXTENDED_THINKING_LEVELS,
+  formatThinkingLevelLabel,
+} from '../../shared/utils/thinkingLevels'
 import EntityFormDialog from '../../shared/components/EntityFormDialog.vue'
 import ListToolbar from '../../shared/components/ListToolbar.vue'
 import ListEmptyState from '../../shared/components/ListEmptyState.vue'
@@ -315,9 +318,78 @@ const modelDialogTab = ref<'basic' | 'thinking'>('basic')
 const compatThinkingFormat = ref<'' | ThinkingFormat>('')
 const compatReasoningEffort = ref<'auto' | 'true' | 'false'>('auto')
 const compatMaxTokensField = ref<'' | 'max_tokens' | 'max_completion_tokens'>('')
-const enableXhigh = ref(false)
-const enableMax = ref(false)
-const thinkingLevelMapJson = ref('')
+
+const EXTENDED_LEVEL_SET = new Set<string>(['xhigh', 'max'])
+
+interface ThinkingLevelRow {
+  level: (typeof EXTENDED_THINKING_LEVELS)[number]
+  enabled: boolean
+  mapped: string
+  isExtended: boolean
+}
+
+const thinkingRows = ref<ThinkingLevelRow[]>(
+  EXTENDED_THINKING_LEVELS.map((level) => ({
+    level,
+    enabled: !EXTENDED_LEVEL_SET.has(level),
+    mapped: level,
+    isExtended: EXTENDED_LEVEL_SET.has(level),
+  })),
+)
+
+const enabledThinkingCount = computed(() => thinkingRows.value.filter((r) => r.enabled).length)
+
+const hasCustomThinkingMap = computed(() =>
+  thinkingRows.value.some((r) => {
+    const val = r.mapped.trim() || r.level
+    if (r.isExtended) return r.enabled
+    return !r.enabled || val !== r.level
+  }),
+)
+
+function resetThinkingRows(map: ThinkingLevelMap = {}) {
+  thinkingRows.value = EXTENDED_THINKING_LEVELS.map((level) => {
+    const isExtended = EXTENDED_LEVEL_SET.has(level)
+    const raw = map[level]
+    const enabled = isExtended ? typeof raw === 'string' && raw.length > 0 : raw !== null
+    const mapped = typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : level
+    return { level, enabled, mapped, isExtended }
+  })
+}
+
+function restoreDefaultThinkingRows() {
+  resetThinkingRows({})
+  if (
+    modelForm.defaultThinkingLevel &&
+    !selectableDefaultLevels.value.includes(modelForm.defaultThinkingLevel as typeof EXTENDED_THINKING_LEVELS[number])
+  ) {
+    modelForm.defaultThinkingLevel = ''
+  }
+}
+
+function onThinkingRowToggle(row: ThinkingLevelRow, checked: boolean) {
+  if (!checked && enabledThinkingCount.value <= 1) {
+    row.enabled = true
+    ElMessage.warning('开启思考时至少保留一个可用级别')
+    return
+  }
+  row.enabled = checked
+  if (!checked && modelForm.defaultThinkingLevel === row.level) {
+    modelForm.defaultThinkingLevel = ''
+  }
+}
+
+function onThinkingRowBlur(row: ThinkingLevelRow) {
+  if (!row.mapped.trim()) {
+    row.mapped = row.level
+  } else {
+    row.mapped = row.mapped.trim()
+  }
+}
+
+function resetRowMapping(row: ThinkingLevelRow) {
+  row.mapped = row.level
+}
 
 watch(
   () => modelForm.modelType,
@@ -329,19 +401,8 @@ watch(
 )
 
 const selectableDefaultLevels = computed(() => {
-  const previewMap: ThinkingLevelMap = {}
-  if (enableXhigh.value) previewMap.xhigh = 'xhigh'
-  if (enableMax.value) previewMap.max = 'max'
-  try {
-    const parsed = thinkingLevelMapJson.value.trim() ? JSON.parse(thinkingLevelMapJson.value) : {}
-    if (parsed && typeof parsed === 'object') Object.assign(previewMap, parsed)
-  } catch {
-    // ignore draft syntax errors
-  }
-  return getSelectableThinkingLevels({
-    reasoning: Boolean(modelForm.reasoning),
-    thinkingLevelMap: previewMap,
-  })
+  if (!modelForm.reasoning) return []
+  return thinkingRows.value.filter((r) => r.enabled).map((r) => r.level)
 })
 
 function resetAdvancedFields(model?: ModelDto) {
@@ -354,37 +415,24 @@ function resetAdvancedFields(model?: ModelDto) {
         ? 'false'
         : 'auto'
   compatMaxTokensField.value = model?.compat?.maxTokensField ?? ''
-  const map = model?.thinkingLevelMap ?? {}
-  enableXhigh.value = map.xhigh !== undefined && map.xhigh !== null
-  enableMax.value = map.max !== undefined && map.max !== null
-  thinkingLevelMapJson.value = Object.keys(map).length > 0 ? JSON.stringify(map, null, 2) : ''
+  resetThinkingRows(model?.thinkingLevelMap ?? {})
 }
 
 function buildAdvancedPayload(): { thinkingLevelMap: ThinkingLevelMap; compat: ModelCompat } | null {
-  let map: ThinkingLevelMap = {}
-  const rawJson = thinkingLevelMapJson.value.trim()
-  if (rawJson) {
-    try {
-      const parsed = JSON.parse(rawJson)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        ElMessage.error('thinkingLevelMap 必须是 JSON 对象')
-        return null
+  const map: ThinkingLevelMap = {}
+  for (const row of thinkingRows.value) {
+    const val = row.mapped.trim() || row.level
+    if (row.isExtended) {
+      if (row.enabled) {
+        map[row.level] = val
       }
-      map = { ...parsed }
-    } catch {
-      ElMessage.error('thinkingLevelMap JSON 格式有误')
-      return null
+    } else {
+      if (!row.enabled) {
+        map[row.level] = null
+      } else if (val !== row.level) {
+        map[row.level] = val
+      }
     }
-  }
-  if (enableXhigh.value) {
-    if (map.xhigh === undefined || map.xhigh === null) map.xhigh = 'xhigh'
-  } else {
-    delete map.xhigh
-  }
-  if (enableMax.value) {
-    if (map.max === undefined || map.max === null) map.max = 'max'
-  } else {
-    delete map.max
   }
 
   const compat: ModelCompat = {}
@@ -397,8 +445,14 @@ function buildAdvancedPayload(): { thinkingLevelMap: ThinkingLevelMap; compat: M
 }
 
 const MODEL_TYPE_OPTIONS: Array<{ label: string; value: ModelType }> = [
-  { label: 'LLM 对话模型', value: 'llm' },
-  { label: 'Embedding 向量模型', value: 'embedding' },
+  { label: 'LLM', value: 'llm' },
+  { label: 'Embedding', value: 'embedding' },
+]
+
+const REASONING_EFFORT_MODE_OPTIONS: Array<{ label: string; value: 'auto' | 'true' | 'false' }> = [
+  { label: '自动', value: 'auto' },
+  { label: '支持', value: 'true' },
+  { label: '不支持', value: 'false' },
 ]
 
 const modelRules: FormRules = {
@@ -419,9 +473,9 @@ const capabilityValues = computed({
 })
 
 const CAPABILITIES = [
-  { key: 'supportsText', label: '文本输入' },
-  { key: 'supportsImage', label: '图片输入' },
-  { key: 'supportsTools', label: '工具调用（Function Call）' },
+  { key: 'supportsText', label: '文本' },
+  { key: 'supportsImage', label: '图片' },
+  { key: 'supportsTools', label: '工具' },
 ] as const
 
 function openModelCreate(service: ServiceDto) {
@@ -447,7 +501,7 @@ function openModelCreate(service: ServiceDto) {
   modelVisible.value = true
 }
 
-function openModelEdit(model: ModelDto) {
+function openModelEdit(model: ModelDto, initialTab: 'basic' | 'thinking' = 'basic') {
   addingServiceId.value = null
   editingModelId.value = model.id
   const modelType = effectiveModelType(model)
@@ -467,6 +521,9 @@ function openModelEdit(model: ModelDto) {
     enabled: model.enabled,
   })
   resetAdvancedFields(model)
+  if (modelType === 'llm' && initialTab === 'thinking') {
+    modelDialogTab.value = 'thinking'
+  }
   modelVisible.value = true
 }
 
@@ -686,42 +743,40 @@ const emptyHint = computed(() => {
       </header>
 
       <div class="page-list-body" data-test="model-panel" :data-service="activeService.id">
-        <div v-if="props.hideHeader" class="surface-card embedded-service-bar">
-          <div class="embedded-service-info">
-            <div class="embedded-service-title-row">
-              <strong data-test="model-service-title">{{ activeService.name }}</strong>
+        <section class="surface-card surface-card--flush">
+          <div v-if="props.hideHeader" class="embedded-service-head">
+            <div class="embedded-service-main">
+              <strong class="embedded-service-name" data-test="model-service-title">{{ activeService.name }}</strong>
               <el-tag v-if="!activeService.enabled" type="info" disable-transitions>已停用</el-tag>
-            </div>
-            <div class="embedded-service-meta" data-test="model-service-subtitle">
-              <code class="path-code">{{ activeService.baseUrl }}</code>
-              <span class="ml-2 tabular-nums">
-                共 {{ allModels.length }} 个模型 · 已启用 {{ enabledCount }} 个
+              <code class="path-code embedded-service-url truncate" data-test="model-service-subtitle">{{ activeService.baseUrl }}</code>
+              <span class="embedded-service-count tabular-nums">
+                {{ enabledCount }}/{{ allModels.length }} 启用
               </span>
             </div>
+            <div class="embedded-service-actions">
+              <el-button
+                size="small"
+                link
+                type="primary"
+                :icon="Edit"
+                :data-test="`btn-edit-service-${activeService.id}`"
+                @click="openEditService(activeService)"
+              >
+                编辑
+              </el-button>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :icon="Delete"
+                :data-test="`btn-delete-service-${activeService.id}`"
+                @click="removeService(activeService)"
+              >
+                删除
+              </el-button>
+            </div>
           </div>
-          <div class="embedded-service-actions">
-            <el-button
-              size="small"
-              :icon="Edit"
-              :data-test="`btn-edit-service-${activeService.id}`"
-              @click="openEditService(activeService)"
-            >
-              编辑服务
-            </el-button>
-            <el-button
-              size="small"
-              type="danger"
-              plain
-              :icon="Delete"
-              :data-test="`btn-delete-service-${activeService.id}`"
-              @click="removeService(activeService)"
-            >
-              删除服务
-            </el-button>
-          </div>
-        </div>
-        <section class="surface-card surface-card--flush">
-            <div class="list-band-toolbar">
+          <div class="list-band-toolbar">
               <ListToolbar
                 v-model:keyword="keywordDraft"
                 placeholder="搜索模型…"
@@ -825,17 +880,17 @@ const emptyHint = computed(() => {
           </div>
 
           <div class="list-band-table">
-            <el-table :data="pagedModels" row-key="id" height="100%" data-test="model-table">
-              <el-table-column label="模型与 ID" min-width="220" show-overflow-tooltip>
+            <el-table :data="pagedModels" row-key="id" size="small" height="100%" data-test="model-table">
+              <el-table-column label="模型与 ID" min-width="210" show-overflow-tooltip>
                 <template #default="{ row }">
                   <div class="model-cell-stack">
                     <span class="font-medium text-foreground truncate">{{ row.name }}</span>
-                    <code class="model-cell-id font-mono truncate">{{ row.modelId }}</code>
+                    <code v-if="row.name !== row.modelId" class="model-cell-id font-mono truncate">{{ row.modelId }}</code>
                   </div>
                 </template>
               </el-table-column>
 
-              <el-table-column label="类型" width="90">
+              <el-table-column label="类型" width="84">
                 <template #default="{ row }">
                   <el-tag
                     :class="[
@@ -851,7 +906,7 @@ const emptyHint = computed(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="能力 / 规格" min-width="128">
+              <el-table-column label="能力 / 规格" min-width="116">
                 <template #default="{ row }">
                   <template v-if="effectiveModelType(row as ModelDto) === 'embedding'">
                     <span class="font-mono text-platform-text-muted">
@@ -880,27 +935,47 @@ const emptyHint = computed(() => {
                     >
                       工具
                     </el-tag>
-                    <el-tag
-                      v-if="row.reasoning"
-                      type="warning"
-                      class="entity-chip"
-                      disable-transitions
-                      :data-test="`tag-model-reasoning-${row.id}`"
-                    >
-                      思考{{ row.defaultThinkingLevel ? ` · ${formatThinkingLevelLabel(row.defaultThinkingLevel)}` : '' }}
-                    </el-tag>
-                    <span v-if="!row.supportsText && !row.supportsImage && !row.supportsTools && !row.reasoning" class="text-platform-text-muted">
-                      未标注
+                    <span v-if="!row.supportsText && !row.supportsImage && !row.supportsTools" class="text-platform-text-muted">
+                      —
                     </span>
                   </div>
                 </template>
               </el-table-column>
 
-              <el-table-column label="上下文 / 输出" width="112" align="right">
+              <el-table-column label="思考" width="108">
                 <template #default="{ row }">
-                  <span class="font-mono">
+                  <template v-if="effectiveModelType(row as ModelDto) === 'embedding'">
+                    <span class="text-platform-text-muted">—</span>
+                  </template>
+                  <button
+                    v-else-if="row.reasoning"
+                    type="button"
+                    class="model-thinking-btn"
+                    :title="'点击编辑思考与兼容配置'"
+                    :data-test="`tag-model-reasoning-${row.id}`"
+                    @click="openModelEdit(row as ModelDto, 'thinking')"
+                  >
+                    <el-tag type="warning" class="entity-chip" disable-transitions>
+                      {{ row.defaultThinkingLevel ? formatThinkingLevelLabel(row.defaultThinkingLevel) : '默认' }}
+                    </el-tag>
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    class="model-thinking-off-btn"
+                    title="未开启思考，点击配置"
+                    @click="openModelEdit(row as ModelDto, 'thinking')"
+                  >
+                    关闭
+                  </button>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="上下文 / 输出" width="108" align="right">
+                <template #default="{ row }">
+                  <span class="font-mono tabular-nums">
                     {{ row.contextTokens ? formatTokens(row.contextTokens) : '-' }}
-                    <span class="text-platform-text-muted"> / </span>
+                    <span class="text-platform-text-muted">/</span>
                     {{
                       effectiveModelType(row as ModelDto) === 'embedding'
                         ? '-'
@@ -912,7 +987,7 @@ const emptyHint = computed(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="启用" width="76" align="center">
+              <el-table-column label="启用" width="60" align="center">
                 <template #default="{ row }">
                   <el-switch
                     :model-value="row.enabled"
@@ -1016,8 +1091,8 @@ const emptyHint = computed(() => {
     <!-- Model create / edit -->
     <EntityFormDialog
       v-if="modelVisible"
-      :title="modelIsEditing ? '编辑模型参数' : '添加模型'"
-      subtitle="区分 LLM 对话模型与 Embedding 向量模型，并配置思考与 OpenAI 兼容参数"
+      :title="modelIsEditing ? '编辑模型' : '添加模型'"
+      subtitle="配置模型基础规格、思考能力与 OpenAI 兼容参数"
       :identifier="modelIsEditing ? editingModelId : null"
       :saving="savingModel"
       :width="720"
@@ -1026,30 +1101,38 @@ const emptyHint = computed(() => {
       @save="submitModel"
       @cancel="modelVisible = false"
     >
-      <div v-if="modelForm.modelType === 'llm'" class="model-dialog-tabs" role="tablist" aria-label="模型配置分组">
-        <button
-          type="button"
-          role="tab"
-          class="model-dialog-tab"
-          :class="{ active: modelDialogTab === 'basic' }"
-          :aria-selected="modelDialogTab === 'basic'"
-          data-test="model-dialog-tab-basic"
-          @click="modelDialogTab = 'basic'"
-        >
-          基础配置
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="model-dialog-tab"
-          :class="{ active: modelDialogTab === 'thinking' }"
-          :aria-selected="modelDialogTab === 'thinking'"
-          data-test="model-dialog-tab-thinking"
-          @click="modelDialogTab = 'thinking'"
-        >
-          思考与兼容
-          <span v-if="modelForm.reasoning" class="model-dialog-tab-dot" aria-hidden="true" />
-        </button>
+      <div class="model-dialog-topbar">
+        <div v-if="modelForm.modelType === 'llm'" class="model-dialog-tabs" role="tablist" aria-label="模型配置分组">
+          <button
+            type="button"
+            role="tab"
+            class="model-dialog-tab"
+            :class="{ active: modelDialogTab === 'basic' }"
+            :aria-selected="modelDialogTab === 'basic'"
+            data-test="model-dialog-tab-basic"
+            @click="modelDialogTab = 'basic'"
+          >
+            基础配置
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="model-dialog-tab"
+            :class="{ active: modelDialogTab === 'thinking' }"
+            :aria-selected="modelDialogTab === 'thinking'"
+            data-test="model-dialog-tab-thinking"
+            @click="modelDialogTab = 'thinking'"
+          >
+            思考与兼容
+            <span v-if="modelForm.reasoning" class="model-dialog-tab-dot" aria-hidden="true" />
+          </button>
+        </div>
+        <div v-else />
+
+        <label class="model-inline-toggle">
+          <span>启用此模型</span>
+          <el-switch v-model="modelForm.enabled" size="small" data-test="switch-model-enabled" />
+        </label>
       </div>
 
       <el-form
@@ -1057,237 +1140,236 @@ const emptyHint = computed(() => {
         :model="modelForm"
         :rules="modelRules"
         label-position="top"
+        class="model-compact-form"
         @submit.prevent="submitModel"
       >
         <!-- Tab 1: Basic configuration -->
-        <div v-show="modelForm.modelType !== 'llm' || modelDialogTab === 'basic'">
-          <section class="entity-form-section">
-            <el-form-item label="模型类型">
-              <div class="w-full space-y-1">
-                <el-segmented
-                  v-model="modelForm.modelType"
-                  :options="MODEL_TYPE_OPTIONS"
-                  data-test="segment-model-type"
-                />
-                <p class="entity-field-hint">
-                  Embedding 模型仅用于后续记忆与知识库向量化，不会出现在对话或 Agent 的模型选择清单中。
-                </p>
-              </div>
+        <div v-show="modelForm.modelType !== 'llm' || modelDialogTab === 'basic'" class="space-y-3">
+          <div class="model-type-row">
+            <span class="model-inline-label">模型类型</span>
+            <el-segmented
+              v-model="modelForm.modelType"
+              :options="MODEL_TYPE_OPTIONS"
+              size="small"
+              data-test="segment-model-type"
+            />
+            <span class="model-inline-hint">
+              {{
+                modelForm.modelType === 'embedding'
+                  ? '仅用于记忆与知识库向量化，不出现在对话选择清单'
+                  : '用于对话与 Coding Agent'
+              }}
+            </span>
+          </div>
+
+          <div class="entity-grid-2">
+            <el-form-item label="模型 ID（API 入参）" prop="modelId">
+              <el-input
+                v-model="modelForm.modelId"
+                class="entity-mono-input"
+                placeholder="例如：deepseek-reasoner"
+                data-test="input-model-id"
+              />
             </el-form-item>
+            <el-form-item label="友好名称" prop="name">
+              <el-input
+                v-model="modelForm.name"
+                maxlength="60"
+                placeholder="界面展示名称"
+                data-test="input-model-name"
+              />
+            </el-form-item>
+          </div>
 
-            <div class="entity-grid-2">
-              <el-form-item label="模型 ID" prop="modelId">
-                <el-input
-                  v-model="modelForm.modelId"
-                  class="entity-mono-input"
-                  placeholder="模型 ID（API 实际入参）"
-                  data-test="input-model-id"
-                />
-              </el-form-item>
-              <el-form-item label="友好名称" prop="name">
-                <el-input
-                  v-model="modelForm.name"
-                  maxlength="60"
-                  placeholder="界面展示名称"
-                  data-test="input-model-name"
-                />
-              </el-form-item>
-            </div>
-
-            <el-form-item v-if="modelForm.modelType === 'llm'" label="模型能力支持">
-              <el-checkbox-group v-model="capabilityValues" data-test="check-model-capabilities">
+          <div v-if="modelForm.modelType === 'llm'" class="model-specs-grid">
+            <el-form-item label="上下文 Token">
+              <el-input-number
+                v-model="modelForm.contextTokens"
+                :min="0"
+                :step="1024"
+                :controls-position="'right'"
+                class="w-full"
+                data-test="input-model-context-tokens"
+              />
+            </el-form-item>
+            <el-form-item label="最大输出 Token">
+              <el-input-number
+                v-model="modelForm.outputTokens"
+                :min="0"
+                :step="256"
+                :controls-position="'right'"
+                class="w-full"
+                data-test="input-model-output-tokens"
+              />
+            </el-form-item>
+            <el-form-item label="能力支持">
+              <el-checkbox-group v-model="capabilityValues" class="model-cap-checks" data-test="check-model-capabilities">
                 <el-checkbox v-for="cap in CAPABILITIES" :key="cap.key" :value="cap.key">
                   {{ cap.label }}
                 </el-checkbox>
               </el-checkbox-group>
             </el-form-item>
-          </section>
+          </div>
 
-          <section class="entity-form-section">
-            <div v-if="modelForm.modelType === 'llm'" class="entity-grid-2">
-              <el-form-item label="上下文 Token 限制">
-                <el-input-number
-                  v-model="modelForm.contextTokens"
-                  :min="0"
-                  :step="1024"
-                  :controls-position="'right'"
-                  class="w-full"
-                  data-test="input-model-context-tokens"
-                />
-              </el-form-item>
-              <el-form-item label="最大输出 Token 限制">
-                <el-input-number
-                  v-model="modelForm.outputTokens"
-                  :min="0"
-                  :step="256"
-                  :controls-position="'right'"
-                  class="w-full"
-                  data-test="input-model-output-tokens"
-                />
-              </el-form-item>
-            </div>
-
-            <div v-else class="entity-grid-2">
-              <el-form-item label="最大输入 Token 限制">
-                <el-input-number
-                  v-model="modelForm.contextTokens"
-                  :min="0"
-                  :step="512"
-                  :controls-position="'right'"
-                  class="w-full"
-                  data-test="input-model-context-tokens"
-                />
-              </el-form-item>
-              <el-form-item label="向量维度（可选）">
-                <div class="w-full space-y-1">
-                  <el-input-number
-                    v-model="modelForm.dimensions"
-                    :min="0"
-                    :step="128"
-                    :controls-position="'right'"
-                    class="w-full"
-                    data-test="input-model-dimensions"
-                  />
-                  <p class="entity-field-hint">填 0 表示使用模型默认维度；保存后点击「测试」可自动探测实际维度。</p>
-                </div>
-              </el-form-item>
-            </div>
-
-            <el-form-item class="mb-0">
-              <div class="entity-switch-row w-full">
-                <div class="min-w-0">
-                  <div class="entity-switch-title">启用此模型</div>
-                  <p class="entity-switch-desc">停用后模型保留配置，但不可被选用。</p>
-                </div>
-                <el-switch v-model="modelForm.enabled" data-test="switch-model-enabled" />
-              </div>
+          <div v-else class="entity-grid-2">
+            <el-form-item label="最大输入 Token">
+              <el-input-number
+                v-model="modelForm.contextTokens"
+                :min="0"
+                :step="512"
+                :controls-position="'right'"
+                class="w-full"
+                data-test="input-model-context-tokens"
+              />
             </el-form-item>
-          </section>
+            <el-form-item label="向量维度（0 = 默认，测试可探测）">
+              <el-input-number
+                v-model="modelForm.dimensions"
+                :min="0"
+                :step="128"
+                :controls-position="'right'"
+                class="w-full"
+                data-test="input-model-dimensions"
+              />
+            </el-form-item>
+          </div>
         </div>
 
         <!-- Tab 2: Thinking & protocol compatibility (LLM only) -->
-        <div v-show="modelForm.modelType === 'llm' && modelDialogTab === 'thinking'">
-          <section class="entity-form-section">
-            <div class="entity-section-head">
-              <h3 class="entity-section-title">思考能力</h3>
-              <p class="entity-section-desc">
-                对齐 pi-coding-agent 原生模型定义：关闭后会话与对话界面将自动隐藏思考级别控件。
-              </p>
+        <div v-show="modelForm.modelType === 'llm' && modelDialogTab === 'thinking'" class="space-y-3">
+          <!-- Compact thinking master bar -->
+          <div class="thinking-master-bar">
+            <label class="model-inline-toggle">
+              <el-switch v-model="modelForm.reasoning" size="small" data-test="switch-model-reasoning" />
+              <span class="font-medium text-platform-text">支持思考（reasoning）</span>
+            </label>
+            <div class="thinking-default-inline">
+              <span class="model-inline-label">默认级别</span>
+              <el-select
+                v-model="modelForm.defaultThinkingLevel"
+                :disabled="!modelForm.reasoning"
+                size="small"
+                clearable
+                class="thinking-default-select"
+                :placeholder="`跟随全局 (${formatThinkingLevelLabel(defaultThinkingLevel)})`"
+                data-test="select-model-default-thinking"
+              >
+                <el-option
+                  v-for="lvl in selectableDefaultLevels"
+                  :key="lvl"
+                  :label="`${formatThinkingLevelLabel(lvl)} (${lvl})`"
+                  :value="lvl"
+                />
+              </el-select>
+            </div>
+          </div>
+
+          <!-- Compact protocol & OpenAI compat row -->
+          <div class="model-compat-grid">
+            <el-form-item label="协议类型 (api)">
+              <el-select v-model="modelForm.api" size="small" class="w-full" data-test="select-model-api">
+                <el-option
+                  v-for="opt in MODEL_API_OPTIONS"
+                  :key="opt.value || 'auto'"
+                  :label="opt.label"
+                  :value="opt.value"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="thinkingFormat">
+              <el-select
+                v-model="compatThinkingFormat"
+                size="small"
+                class="w-full"
+                data-test="select-model-thinking-format"
+              >
+                <el-option
+                  v-for="opt in MODEL_THINKING_FORMAT_OPTIONS"
+                  :key="opt.value || 'auto'"
+                  :label="opt.label"
+                  :value="opt.value"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="maxTokensField">
+              <el-select v-model="compatMaxTokensField" size="small" class="w-full">
+                <el-option label="自动 (auto)" value="" />
+                <el-option label="max_tokens" value="max_tokens" />
+                <el-option label="max_completion_tokens" value="max_completion_tokens" />
+              </el-select>
+            </el-form-item>
+          </div>
+
+          <div class="thinking-effort-row">
+            <span class="model-inline-label">supportsReasoningEffort</span>
+            <el-segmented v-model="compatReasoningEffort" :options="REASONING_EFFORT_MODE_OPTIONS" size="small" />
+            <span class="model-inline-hint">控制请求是否附加 reasoning_effort 字段</span>
+          </div>
+
+          <!-- Checklist-based thinkingLevelMap editor -->
+          <div class="thinking-map-box" :class="{ 'is-disabled': !modelForm.reasoning }" data-test="thinking-map-list">
+            <div class="thinking-map-head">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="thinking-map-title">思考级别与映射</span>
+                <span class="model-inline-hint">勾选确定支持档位，右侧可改写发往上游的参数值</span>
+              </div>
+              <el-button
+                v-if="hasCustomThinkingMap"
+                link
+                size="small"
+                type="primary"
+                :disabled="!modelForm.reasoning"
+                data-test="thinking-map-reset-all"
+                @click="restoreDefaultThinkingRows"
+              >
+                恢复默认
+              </el-button>
             </div>
 
-            <el-form-item>
-              <div class="entity-switch-row w-full">
-                <div class="min-w-0">
-                  <div class="entity-switch-title">支持思考（reasoning）</div>
-                  <p class="entity-switch-desc">开启后可配置默认思考级别、协议兼容格式与级别映射。</p>
+            <div class="thinking-map-rows">
+              <div
+                v-for="row in thinkingRows"
+                :key="row.level"
+                class="thinking-map-row"
+                :class="{ 'is-unchecked': !row.enabled }"
+                :data-test="`thinking-map-row-${row.level}`"
+              >
+                <div class="thinking-map-check">
+                  <el-checkbox
+                    :model-value="row.enabled"
+                    :disabled="!modelForm.reasoning || (row.enabled && enabledThinkingCount <= 1)"
+                    :data-test="`thinking-map-check-${row.level}`"
+                    @change="(val: string | number | boolean) => onThinkingRowToggle(row, Boolean(val))"
+                  >
+                    <span class="thinking-map-label">{{ formatThinkingLevelLabel(row.level) }}</span>
+                    <code class="thinking-map-code">{{ row.level }}</code>
+                  </el-checkbox>
                 </div>
-                <el-switch v-model="modelForm.reasoning" data-test="switch-model-reasoning" />
-              </div>
-            </el-form-item>
 
-            <el-form-item label="单模型默认思考级别">
-              <div class="w-full space-y-1">
-                <el-select
-                  v-model="modelForm.defaultThinkingLevel"
-                  :disabled="!modelForm.reasoning"
-                  class="w-full"
-                  clearable
-                  :placeholder="`跟随全局默认（当前: ${formatThinkingLevelLabel(defaultThinkingLevel)}）`"
-                  data-test="select-model-default-thinking"
-                >
-                  <el-option
-                    v-for="lvl in selectableDefaultLevels"
-                    :key="lvl"
-                    :label="`${formatThinkingLevelLabel(lvl)} (${lvl})`"
-                    :value="lvl"
+                <div class="thinking-map-input-wrap">
+                  <el-input
+                    v-model="row.mapped"
+                    size="small"
+                    class="entity-mono-input thinking-map-input"
+                    :disabled="!modelForm.reasoning || !row.enabled"
+                    :placeholder="row.level"
+                    :data-test="`thinking-map-input-${row.level}`"
+                    @blur="onThinkingRowBlur(row)"
                   />
-                </el-select>
-                <p class="entity-field-hint">
-                  留空时继承「Agent 配置 → 内置助手 (Pi)」中的全局默认思考级别。
-                </p>
+                  <el-button
+                    v-if="row.enabled && row.mapped.trim() !== '' && row.mapped.trim() !== row.level"
+                    link
+                    size="small"
+                    :disabled="!modelForm.reasoning"
+                    title="还原为默认名"
+                    @click="resetRowMapping(row)"
+                  >
+                    还原
+                  </el-button>
+                </div>
               </div>
-            </el-form-item>
-          </section>
-
-          <section class="entity-form-section">
-            <div class="entity-section-head">
-              <h3 class="entity-section-title">协议与兼容参数</h3>
-              <p class="entity-section-desc">
-                自定义 OpenAI 兼容网关/中转站无法靠域名自动识别时，可显式指定思考参数格式。
-              </p>
             </div>
-
-            <div class="entity-grid-2">
-              <el-form-item label="协议类型（api）">
-                <el-select v-model="modelForm.api" class="w-full" data-test="select-model-api">
-                  <el-option
-                    v-for="opt in MODEL_API_OPTIONS"
-                    :key="opt.value || 'auto'"
-                    :label="opt.label"
-                    :value="opt.value"
-                  />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="思考参数格式（compat.thinkingFormat）">
-                <el-select
-                  v-model="compatThinkingFormat"
-                  class="w-full"
-                  data-test="select-model-thinking-format"
-                >
-                  <el-option
-                    v-for="opt in MODEL_THINKING_FORMAT_OPTIONS"
-                    :key="opt.value || 'auto'"
-                    :label="opt.label"
-                    :value="opt.value"
-                  />
-                </el-select>
-              </el-form-item>
-            </div>
-
-            <div class="entity-grid-2">
-              <el-form-item label="supportsReasoningEffort">
-                <el-select v-model="compatReasoningEffort" class="w-full">
-                  <el-option label="自动探测 (auto)" value="auto" />
-                  <el-option label="支持 (true)" value="true" />
-                  <el-option label="不支持 (false)" value="false" />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="maxTokensField">
-                <el-select v-model="compatMaxTokensField" class="w-full">
-                  <el-option label="自动探测 (auto)" value="" />
-                  <el-option label="max_tokens" value="max_tokens" />
-                  <el-option label="max_completion_tokens" value="max_completion_tokens" />
-                </el-select>
-              </el-form-item>
-            </div>
-          </section>
-
-          <section class="entity-form-section">
-            <div class="entity-section-head">
-              <h3 class="entity-section-title">思考级别映射（thinkingLevelMap）</h3>
-              <p class="entity-section-desc">
-                可选开启 xhigh / max，或通过 JSON 将某档位映射为厂商值 / 设为 null 禁用。
-              </p>
-            </div>
-
-            <el-form-item label="扩展级别快捷开关">
-              <div class="flex items-center gap-4">
-                <el-checkbox v-model="enableXhigh" :disabled="!modelForm.reasoning">启用 xhigh</el-checkbox>
-                <el-checkbox v-model="enableMax" :disabled="!modelForm.reasoning">启用 max</el-checkbox>
-              </div>
-            </el-form-item>
-
-            <el-form-item label="自定义 JSON 映射（可选）" class="mb-0">
-              <el-input
-                v-model="thinkingLevelMapJson"
-                type="textarea"
-                :rows="3"
-                class="entity-mono-input"
-                placeholder='{"minimal": null, "high": "high"}'
-                data-test="input-model-thinking-level-map"
-              />
-            </el-form-item>
-          </section>
+          </div>
         </div>
       </el-form>
     </EntityFormDialog>
@@ -1308,15 +1390,232 @@ const emptyHint = computed(() => {
   background: var(--color-bg);
 }
 
+.model-dialog-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
 .model-dialog-tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
-  margin-bottom: 14px;
   border: 1px solid var(--color-border);
   border-radius: calc(var(--radius) + 1px);
   background: var(--color-surface-muted);
+}
+
+.model-inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-size-12);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.model-inline-label {
+  font-size: var(--text-size-12);
+  font-weight: 500;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.model-inline-hint {
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+}
+
+.model-compact-form :deep(.el-form-item) {
+  margin-bottom: 10px;
+}
+
+.model-compact-form :deep(.el-form-item__label) {
+  padding-bottom: 4px;
+  font-size: var(--text-size-11);
+  line-height: 1.3;
+  color: var(--color-text-muted);
+}
+
+.model-type-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.model-specs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.model-cap-checks {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--control-height);
+}
+
+.model-cap-checks :deep(.el-checkbox) {
+  margin-right: 0;
+}
+
+.thinking-master-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.thinking-default-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.thinking-default-select {
+  width: 196px;
+}
+
+.model-compat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 0.9fr;
+  gap: 12px;
+}
+
+.thinking-effort-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.thinking-map-box {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.thinking-map-box.is-disabled {
+  opacity: 0.65;
+}
+
+.thinking-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+}
+
+.thinking-map-title {
+  font-size: var(--text-size-12);
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.thinking-map-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.thinking-map-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.thinking-map-row:last-child {
+  border-bottom: none;
+}
+
+.thinking-map-row.is-unchecked {
+  background: var(--color-surface-muted);
+}
+
+.thinking-map-check {
+  min-width: 150px;
+}
+
+.thinking-map-check :deep(.el-checkbox) {
+  height: 26px;
+}
+
+.thinking-map-label {
+  font-size: var(--text-size-12);
+  color: var(--color-text);
+  margin-right: 6px;
+}
+
+.thinking-map-code {
+  font-family: var(--font-mono);
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+}
+
+.thinking-map-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  max-width: 260px;
+}
+
+.thinking-map-input {
+  width: 100%;
+}
+
+.model-thinking-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.model-thinking-off-btn {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-size-11);
+  cursor: pointer;
+}
+
+.model-thinking-off-btn:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+@media (max-width: 720px) {
+  .model-specs-grid,
+  .model-compat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .model-dialog-tab {
@@ -1417,39 +1716,46 @@ const emptyHint = computed(() => {
   border-left-color: var(--color-danger);
 }
 
-.embedded-service-bar {
+.embedded-service-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
   flex-shrink: 0;
 }
 
-.embedded-service-info {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.embedded-service-title-row {
+.embedded-service-main {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--text-size-13);
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
-.embedded-service-meta {
+.embedded-service-name {
+  font-size: var(--text-size-13);
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.embedded-service-url {
+  max-width: 340px;
+}
+
+.embedded-service-count {
   font-size: var(--text-size-11);
   color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
 .embedded-service-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 

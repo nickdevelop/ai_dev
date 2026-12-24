@@ -89,14 +89,15 @@ async function submit() {
       :model="form"
       :rules="rules"
       label-position="top"
+      class="service-compact-form"
       @submit.prevent="submit"
     >
-      <section class="entity-form-section">
+      <div class="entity-grid-2">
         <el-form-item label="服务名称" prop="name">
           <el-input
             v-model="form.name"
             maxlength="40"
-            placeholder="例如：DeepSeek 官方 / Ollama 本地 / SiliconFlow"
+            placeholder="例如：DeepSeek / Ollama"
             data-test="input-service-name"
           />
         </el-form-item>
@@ -104,34 +105,62 @@ async function submit() {
         <el-form-item label="API 地址" prop="baseUrl">
           <el-input
             v-model="form.baseUrl"
-            placeholder="API 地址（如 https://api.openai.com/v1）"
+            class="entity-mono-input"
+            placeholder="https://api.openai.com/v1"
             data-test="input-service-base-url"
           />
         </el-form-item>
+      </div>
 
-        <el-form-item label="API Key">
-          <div class="w-full space-y-1">
-            <el-input
-              v-model="form.apiKey"
-              type="password"
-              show-password
-              placeholder="留空保留已保存的 Key，填写新值则替换"
-              data-test="input-service-api-key"
-            />
-            <p class="entity-field-hint">敏感凭据写优先存储，已保存的密钥不会在界面明文回显。</p>
-          </div>
-        </el-form-item>
+      <el-form-item label="API Key">
+        <el-input
+          v-model="form.apiKey"
+          type="password"
+          show-password
+          placeholder="留空保留已保存密钥，填写则替换（密文存储不回显）"
+          data-test="input-service-api-key"
+        />
+      </el-form-item>
 
-        <el-form-item>
-          <div class="entity-switch-row">
-            <div class="min-w-0">
-              <div class="entity-switch-title">启用此服务</div>
-              <p class="entity-switch-desc">停用后该服务下的模型不会出现在 Chat 与 Agent 的可选清单里。</p>
-            </div>
-            <el-switch v-model="form.enabled" data-test="switch-service-enabled" />
-          </div>
-        </el-form-item>
-      </section>
+      <div class="service-enable-row">
+        <span class="entity-field-hint">停用后该服务下的模型不会出现在 Chat 与 Agent 的可选清单里。</span>
+        <label class="service-enable-toggle">
+          <span>启用此服务</span>
+          <el-switch v-model="form.enabled" size="small" data-test="switch-service-enabled" />
+        </label>
+      </div>
     </el-form>
   </EntityFormDialog>
 </template>
+
+<style scoped>
+.service-compact-form :deep(.el-form-item) {
+  margin-bottom: 12px;
+}
+
+.service-compact-form :deep(.el-form-item__label) {
+  padding-bottom: 4px;
+  font-size: var(--text-size-11);
+  line-height: 1.3;
+  color: var(--color-text-muted);
+}
+
+.service-enable-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.service-enable-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-size-12);
+  color: var(--color-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+</style>
