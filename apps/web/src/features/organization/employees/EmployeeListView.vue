@@ -80,7 +80,7 @@ function syncRouteState() {
 }
 
 const selectableBackends = computed(() => {
-  const list = [{ id: 'llm', label: '通用大模型 (LLM)' }]
+  const list = [{ id: 'llm', label: '通用大模型 (对话)' }]
   for (const b of agentsStore.backends || []) {
     if (b.enabled !== false) list.push({ id: b.backend, label: b.label || b.backend })
   }
@@ -292,7 +292,7 @@ const emptyHint = computed(() =>
               <template #default="{ row }">
                 <span class="engine-chip">
                   <BackendIcon :backend="row.backend || 'llm'" class="engine-icon" />
-                  <span class="truncate">{{ row.backend || 'LLM' }}</span>
+                  <span class="truncate">{{ row.backend || '对话' }}</span>
                 </span>
               </template>
             </el-table-column>

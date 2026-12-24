@@ -1075,7 +1075,7 @@ async function createSession() {
               data-test="mode-agent"
               @click="sessionMode = 'agent'"
             >
-              单 Agent
+              会话
             </button>
             <button
               type="button"
@@ -1090,7 +1090,7 @@ async function createSession() {
                 <circle cx="8" cy="8" r="2.8" />
                 <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
               </svg>
-              <span>团队协同</span>
+              <span>协同</span>
             </button>
           </div>
         </div>

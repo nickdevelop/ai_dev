@@ -78,7 +78,7 @@ async function handleSave() {
 <template>
   <EntityFormDialog
     title="智能体记忆策略设置"
-    subtitle="配置自动召回注入、Embedding 向量混合检索及对话结束后异步提炼模型。"
+    subtitle="配置自动召回注入、嵌入向量混合检索及对话结束后异步提炼模型。"
     :saving="saving"
     save-test="btn-save-memory-policy"
     :width="640"
@@ -142,11 +142,11 @@ async function handleSave() {
         <header class="entity-section-head">
           <h3 class="entity-section-title">
             <span class="entity-section-num font-mono">02</span>
-            <span>混合向量检索（Embedding）</span>
+            <span>混合向量检索（嵌入）</span>
           </h3>
         </header>
 
-        <el-form-item label="Embedding 模型（可选）">
+        <el-form-item label="嵌入模型（可选）">
           <SearchableSelect
             v-model="form.embeddingModelId"
             :options="embeddingOptions"
@@ -178,7 +178,7 @@ async function handleSave() {
           <el-switch v-model="form.autoExtract" data-test="switch-memory-auto-extract" />
         </div>
 
-        <el-form-item label="提炼所用 LLM 模型" class="mt-3">
+        <el-form-item label="提炼所用对话模型" class="mt-3">
           <SearchableSelect
             v-model="form.extractModelId"
             :options="llmOptions"

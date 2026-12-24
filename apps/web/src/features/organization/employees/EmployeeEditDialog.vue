@@ -82,7 +82,7 @@ const rolePromptOptions = computed<SelectOption<number>[]>(() =>
 )
 
 const selectableBackends = computed(() => {
-  const list = [{ id: 'llm', label: '通用大模型 (LLM)' }]
+  const list = [{ id: 'llm', label: '通用大模型 (对话)' }]
   for (const b of agentsStore.backends || []) {
     if (b.enabled !== false) list.push({ id: b.backend, label: b.label || b.backend })
   }

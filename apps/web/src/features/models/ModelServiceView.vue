@@ -149,8 +149,8 @@ const embeddingCount = computed(
 
 const filterOptions = computed(() => [
   { label: `全部 (${allModels.value.length})`, value: 'all' as ModelTypeFilter },
-  { label: `LLM (${llmCount.value})`, value: 'llm' as ModelTypeFilter },
-  { label: `Embedding (${embeddingCount.value})`, value: 'embedding' as ModelTypeFilter },
+  { label: `对话 (${llmCount.value})`, value: 'llm' as ModelTypeFilter },
+  { label: `嵌入 (${embeddingCount.value})`, value: 'embedding' as ModelTypeFilter },
 ])
 
 function applySearch() {
@@ -445,8 +445,8 @@ function buildAdvancedPayload(): { thinkingLevelMap: ThinkingLevelMap; compat: M
 }
 
 const MODEL_TYPE_OPTIONS: Array<{ label: string; value: ModelType }> = [
-  { label: 'LLM', value: 'llm' },
-  { label: 'Embedding', value: 'embedding' },
+  { label: '对话', value: 'llm' },
+  { label: '嵌入', value: 'embedding' },
 ]
 
 const REASONING_EFFORT_MODE_OPTIONS: Array<{ label: string; value: 'auto' | 'true' | 'false' }> = [
@@ -665,7 +665,7 @@ const emptyTitle = computed(() =>
     ? '没有匹配的模型'
     : typeFilter.value === 'all'
       ? '该服务下还没有模型'
-      : `该服务下没有 ${typeFilter.value === 'embedding' ? 'Embedding' : 'LLM'} 模型`,
+      : `该服务下没有 ${typeFilter.value === 'embedding' ? '嵌入' : '对话'} 模型`,
 )
 
 const emptyHint = computed(() => {
@@ -689,7 +689,7 @@ const emptyHint = computed(() => {
             <h1 class="page-title">模型</h1>
           </div>
           <p class="page-subtitle">
-            配置 OpenAI 兼容服务端点，按模型区分 LLM（对话与 Agent）与 Embedding（记忆与知识库向量）。
+            配置 OpenAI 兼容服务端点，按模型区分对话（对话与 Agent）与嵌入（记忆与知识库向量）。
           </p>
         </div>
       </header>
@@ -826,11 +826,11 @@ const emptyHint = computed(() => {
           <!-- Remote candidates picker -->
           <div v-if="candidates[activeService.id]?.length" class="candidates" data-test="candidate-panel">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="candidates-title">勾选要添加至本服务的模型（点击右侧标签可切换 LLM / Embedding）</span>
+              <span class="candidates-title">勾选要添加至本服务的模型（点击右侧标签可切换 对话 / 嵌入）</span>
               <div class="flex items-center gap-2">
-                <el-button link size="small" @click="setAllCandidateTypes(activeService.id, 'llm')">全设为 LLM</el-button>
+                <el-button link size="small" @click="setAllCandidateTypes(activeService.id, 'llm')">全设为 对话</el-button>
                 <el-button link size="small" @click="setAllCandidateTypes(activeService.id, 'embedding')">
-                  全设为 Embedding
+                  全设为 嵌入
                 </el-button>
                 <span class="tabular-nums text-platform-text-muted">
                   {{ candidates[activeService.id].length }} 个远端模型 · 已选 {{ (selected[activeService.id] ?? []).length }}
@@ -861,7 +861,7 @@ const emptyHint = computed(() => {
                     ]"
                     disable-transitions
                   >
-                    {{ candidateTypeFor(activeService.id, candidate.id) === 'embedding' ? 'Embedding' : 'LLM' }}
+                    {{ candidateTypeFor(activeService.id, candidate.id) === 'embedding' ? '嵌入' : '对话' }}
                   </el-tag>
                 </el-button>
               </div>
@@ -890,7 +890,7 @@ const emptyHint = computed(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="类型" width="84">
+              <el-table-column label="类型" width="68">
                 <template #default="{ row }">
                   <el-tag
                     :class="[
@@ -901,7 +901,7 @@ const emptyHint = computed(() => {
                     ]"
                     disable-transitions
                   >
-                    {{ effectiveModelType(row as ModelDto) === 'embedding' ? 'Embedding' : 'LLM' }}
+                    {{ effectiveModelType(row as ModelDto) === 'embedding' ? '嵌入' : '对话' }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -942,7 +942,7 @@ const emptyHint = computed(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="思考" width="108">
+              <el-table-column label="思考" width="72">
                 <template #default="{ row }">
                   <template v-if="effectiveModelType(row as ModelDto) === 'embedding'">
                     <span class="text-platform-text-muted">—</span>

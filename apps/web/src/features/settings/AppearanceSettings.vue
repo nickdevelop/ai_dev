@@ -287,7 +287,7 @@ async function onPromptPolishModelChange(value: number | undefined) {
         <div class="setting-row">
           <div class="setting-row-meta">
             <div class="setting-row-title">润色所用模型</div>
-            <p class="surface-card-desc">从已启用的 LLM 模型中选取；切换后即时同步</p>
+            <p class="surface-card-desc">从已启用的对话模型中选取；切换后即时同步</p>
           </div>
           <div class="setting-row-control">
             <el-select
@@ -378,6 +378,37 @@ async function onPromptPolishModelChange(value: number | undefined) {
 .theme-card {
   margin-right: 0;
   width: 100%;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.theme-card:not(.is-checked):hover,
+.font-size-option:not(.is-checked):hover {
+  border-color: var(--color-border-strong);
+}
+
+.theme-card :deep(.el-radio__input),
+.font-size-option :deep(.el-radio__input) {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.theme-card :deep(.el-radio__label),
+.font-size-option :deep(.el-radio__label) {
+  padding-left: 0;
+}
+
+.theme-card :deep(.el-radio__label) {
+  width: 100%;
+}
+
+.theme-card.is-checked,
+.font-size-option.is-checked {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary) inset;
 }
 
 .theme-body {
@@ -442,6 +473,11 @@ async function onPromptPolishModelChange(value: number | undefined) {
 .font-size-option,
 .mode-option {
   margin-right: 0;
+}
+
+.font-size-option {
+  justify-content: center;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .plantuml-url-input {
