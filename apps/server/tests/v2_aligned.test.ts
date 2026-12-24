@@ -1324,4 +1324,136 @@ rl.on("line", (line) => {
       mockThinkServer.stop();
     }
   });
+
+  test("17. Image attachments are forwarded to Pi engine (pi-code & pi-chat) and persisted in session history", async () => {
+    const sampleBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const sampleImage = {
+      id: "img-test-1",
+      name: "pixel.png",
+      mediaType: "image/png",
+      data: `data:image/png;base64,${sampleBase64}`,
+      size: 68,
+    };
+
+    const capturedPayloads: Array<any> = [];
+    const mockFetcher = async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.body) {
+        capturedPayloads.push(JSON.parse(String(init.body)));
+      }
+      const sse =
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "IMAGE_OK" }, finish_reason: null }] })}\n\n` +
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n` +
+        "data: [DONE]\n\n";
+      return new Response(sse, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+
+    const { PiEngine } = await import("../src/engines/pi/engine.ts");
+
+    const imgSvcRes = await authedReq("/api/model-services", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Mock Vision Service",
+        apiType: "openai-compatible",
+        baseUrl: "http://mock-vision.local/v1",
+        apiKey: "sk-vision-test",
+        enabled: true,
+      }),
+    });
+    expect(imgSvcRes.status).toBe(201);
+    const imgSvc = (await imgSvcRes.json()) as any;
+
+    const imgModelRes = await authedReq(`/api/model-services/${imgSvc.id}/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        modelId: "vision-model",
+        name: "Vision Model",
+        supportsImage: true,
+        supportsText: true,
+        enabled: true,
+      }),
+    });
+    expect(imgModelRes.status).toBe(201);
+    const imgModel = (await imgModelRes.json()) as any;
+
+    const engine = new PiEngine({
+      dataDir: join(tmpDir, "data"),
+      appDb: runtime.appDb,
+      modelConfig: runtime.models,
+      blobs: runtime.appDb.blobs,
+      fetcher: mockFetcher as unknown as typeof fetch,
+    });
+
+    // pi-code forwarding
+    const codeRes = await engine.runTurn({
+      mode: "pi-code",
+      sessionId: "img_code_test",
+      cwd: tmpDir,
+      prompt: "describe this image",
+      images: [sampleImage],
+      modelSelector: imgModel.id,
+      history: [],
+      signal: new AbortController().signal,
+      onEvent: () => {},
+    });
+    expect(codeRes.text).toContain("IMAGE_OK");
+    const codeUserMsg = capturedPayloads[0]?.messages?.find((m: any) => m.role === "user");
+    expect(Array.isArray(codeUserMsg?.content)).toBe(true);
+    expect(codeUserMsg.content.some((p: any) => p.type === "image_url" && p.image_url?.url === `data:image/png;base64,${sampleBase64}`)).toBe(true);
+
+    // pi-chat forwarding
+    const chatRes = await engine.runTurn({
+      mode: "pi-chat",
+      sessionId: "img_chat_test",
+      prompt: "what is in this picture",
+      images: [sampleImage],
+      modelSelector: imgModel.id,
+      history: [],
+      signal: new AbortController().signal,
+      onEvent: () => {},
+    });
+    expect(chatRes.text).toContain("IMAGE_OK");
+    const chatUserMsg = capturedPayloads[1]?.messages?.find((m: any) => m.role === "user");
+    expect(Array.isArray(chatUserMsg?.content)).toBe(true);
+    expect(chatUserMsg.content.some((p: any) => p.type === "image_url" && p.image_url?.url === `data:image/png;base64,${sampleBase64}`)).toBe(true);
+
+    // Session HTTP API persists normalized images in user message event
+    const projectsRes = await authedReq("/api/projects");
+    const projectsData = (await projectsRes.json()) as any;
+    const projectId = projectsData.projects[0]?.id;
+    const createSessRes = await authedReq(`/api/projects/${projectId}/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        backend: "builtin",
+        title: "image session",
+      }),
+    });
+    expect(createSessRes.status).toBe(201);
+    const createdSess = ((await createSessRes.json()) as any).session;
+
+    const sendRes = await authedReq(`/api/projects/${projectId}/sessions/${createdSess.id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "check image",
+        images: [sampleImage],
+      }),
+    });
+    expect(sendRes.status).toBe(200);
+
+    const histRes = await authedReq(`/api/projects/${projectId}/sessions/${createdSess.id}/history`);
+    expect(histRes.status).toBe(200);
+    const hist = (await histRes.json()) as any;
+    const userEvent = hist.events.find((e: any) => e.type === "message" && e.message?.role === "user");
+    expect(userEvent).toBeTruthy();
+    expect(userEvent.message.images?.length).toBe(1);
+    expect(userEvent.message.images[0].mediaType).toBe("image/png");
+    expect(userEvent.message.images[0].data).toBe(sampleBase64);
+  });
 });

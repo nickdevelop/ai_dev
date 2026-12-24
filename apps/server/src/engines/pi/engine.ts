@@ -17,6 +17,7 @@ import type { AppDb } from "../../db/index.ts";
 import type { McpService } from "../../modules/mcp/service.ts";
 import type { ModelConfigService } from "../../modules/models/service.ts";
 import type { InteractionCoordinator } from "../elicitation.ts";
+import { toEngineImageBlocks, type ImageAttachmentInput } from "../images.ts";
 import {
   buildPiModelFromSpec,
   getLastRecordedThinkingLevel,
@@ -63,6 +64,7 @@ export interface PiRunRequest {
   sessionId: string;
   cwd?: string;
   prompt: string;
+  images?: ImageAttachmentInput[];
   modelSelector?: number | string;
   thinkingLevel?: string;
   systemPrompt?: string;
@@ -549,7 +551,8 @@ export class PiEngine {
     });
 
     try {
-      await session.prompt(req.prompt);
+      const images = toEngineImageBlocks(req.images);
+      await session.prompt(req.prompt, images.length > 0 ? { images } : undefined);
       flushThinking();
       req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
       return {
@@ -690,7 +693,8 @@ export class PiEngine {
     });
 
     try {
-      await agent.prompt(req.prompt);
+      const images = toEngineImageBlocks(req.images);
+      await agent.prompt(req.prompt, images.length > 0 ? images : undefined);
       flushThinking();
       req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
       return {

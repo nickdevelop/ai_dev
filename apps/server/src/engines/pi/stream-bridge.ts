@@ -63,14 +63,31 @@ function toOpenAiMessages(systemPrompt: string, messages: Message[]) {
 
   for (const msg of messages) {
     if (msg.role === "user") {
-      const content =
-        typeof msg.content === "string"
-          ? msg.content
-          : msg.content
-              .map((c) => (c.type === "text" ? c.text : ""))
-              .filter(Boolean)
-              .join("\n");
-      out.push({ role: "user", content });
+      if (typeof msg.content === "string") {
+        out.push({ role: "user", content: msg.content });
+      } else {
+        const hasImage = msg.content.some((c) => c.type === "image");
+        if (!hasImage) {
+          const text = msg.content
+            .map((c) => (c.type === "text" ? c.text : ""))
+            .filter(Boolean)
+            .join("\n");
+          out.push({ role: "user", content: text });
+        } else {
+          const parts: Array<Record<string, unknown>> = [];
+          for (const c of msg.content) {
+            if (c.type === "text" && c.text) {
+              parts.push({ type: "text", text: c.text });
+            } else if (c.type === "image" && c.data) {
+              const url = c.data.startsWith("data:")
+                ? c.data
+                : `data:${c.mimeType};base64,${c.data}`;
+              parts.push({ type: "image_url", image_url: { url } });
+            }
+          }
+          out.push({ role: "user", content: parts });
+        }
+      }
     } else if (msg.role === "assistant") {
       const textParts: string[] = [];
       const toolCalls: Array<Record<string, unknown>> = [];

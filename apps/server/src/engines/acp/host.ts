@@ -10,6 +10,7 @@ import { killProcessTree, killProcessTreeSync } from "../../infra/process-tree.t
 import { spawnCompat } from "../../infra/runtime.ts";
 import { ensureAgyWorkspaceTrusted, resolveAcpCommand, type AcpBackendId } from "./adapters.ts";
 import type { InteractionCoordinator } from "../elicitation.ts";
+import { toEngineImageBlocks, type ImageAttachmentInput } from "../images.ts";
 
 export interface AcpRunRequest {
   sessionId: string;
@@ -17,6 +18,7 @@ export interface AcpRunRequest {
   backend: AcpBackendId;
   cwd: string;
   prompt: string;
+  images?: ImageAttachmentInput[];
   mcpServers?: Array<{ type: "http"; name: string; url: string; headers: Array<{ name: string; value: string }> }>;
   model?: string;
   permissionMode?: string;
@@ -721,13 +723,25 @@ export class AcpSharedHost {
 
       let promptRes: { stopReason?: string } | undefined;
       try {
-        promptRes = await Promise.race([
+        const promptBlocks: Array<
+          { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
+        > = [];
+        if (req.prompt) {
+          promptBlocks.push({ type: "text", text: req.prompt });
+        }
+        for (const img of toEngineImageBlocks(req.images)) {
+          promptBlocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
+        }
+        if (promptBlocks.length === 0) {
+          promptBlocks.push({ type: "text", text: "" });
+        }
+        promptRes = (await Promise.race([
           conn.agent.request("session/prompt", {
             sessionId: handle.nativeSessionId,
-            prompt: [{ type: "text", text: req.prompt }],
+            prompt: promptBlocks,
           }),
           gracePromise,
-        ]);
+        ])) as { stopReason?: string } | undefined;
       } finally {
         req.signal.removeEventListener("abort", onAbort);
         if (cancelGraceTimer) {

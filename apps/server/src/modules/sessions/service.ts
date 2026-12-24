@@ -3,6 +3,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { projects, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
 import type { InteractionCoordinator } from "../../engines/elicitation.ts";
+import { normalizeImageAttachments, type NormalizedImageAttachment } from "../../engines/images.ts";
 import { AcpHostManager } from "../../engines/acp/host.ts";
 import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
 import { discoverSkills } from "../../engines/pi/skills.ts";
@@ -36,6 +37,7 @@ export interface NormalizedEvent {
     role: string;
     text: string;
     final: boolean;
+    images?: NormalizedImageAttachment[];
     model?: { id: string; provider: string; variant?: string };
     usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   };
@@ -230,6 +232,7 @@ export class CodingSessionService {
       worktreeId?: number;
       title?: string;
       message?: string;
+      images?: unknown[];
       model?: string;
       thinkingLevel?: string;
       executionMode?: "build" | "plan";
@@ -242,9 +245,10 @@ export class CodingSessionService {
     const id = `sess_${randomUUID().slice(0, 12)}`;
     const backend = body.backend || "builtin";
     const cfg = this.agentRegistry.getConfigRow(backend);
+    const normalizedImages = normalizeImageAttachments(body.images);
     const title =
       body.title?.trim() ||
-      (body.message?.trim() ? body.message.trim().slice(0, 48) : "新会话");
+      (body.message?.trim() ? body.message.trim().slice(0, 48) : normalizedImages.length > 0 ? "图片会话" : "新会话");
 
     const row = this.appDb.db
       .insert(sessions)
@@ -269,9 +273,10 @@ export class CodingSessionService {
       .returning()
       .get();
 
-    if (body.message?.trim()) {
+    if (body.message?.trim() || normalizedImages.length > 0) {
       this.startTurn(projectId, id, {
-        text: body.message.trim(),
+        text: body.message?.trim() ?? "",
+        images: normalizedImages,
         model: body.model,
         thinkingLevel: body.thinkingLevel,
         executionMode: body.executionMode,
@@ -609,6 +614,7 @@ export class CodingSessionService {
     sessionId: string,
     body: {
       text: string;
+      images?: unknown[];
       model?: string;
       thinkingLevel?: string;
       executionMode?: "build" | "plan";
@@ -665,11 +671,17 @@ export class CodingSessionService {
     this.activeTurns.set(sessionId, { turnId, abort, startedAt: Date.now() });
 
     const historyBefore = this.loadPiHistory(sessionId);
+    const normalizedImages = normalizeImageAttachments(body.images);
 
     // Emit user message + turn started
     this.appendAndPublish(updatedRow, {
       type: "message",
-      message: { role: "user", text: body.text, final: true },
+      message: {
+        role: "user",
+        text: body.text,
+        final: true,
+        ...(normalizedImages.length > 0 ? { images: normalizedImages } : {}),
+      },
     });
     this.appendAndPublish(
       updatedRow,
@@ -685,6 +697,7 @@ export class CodingSessionService {
       turnId,
       cwd,
       body.text,
+      normalizedImages,
       effectiveModel,
       effectiveThinkingLevel || undefined,
       historyBefore,
@@ -699,6 +712,7 @@ export class CodingSessionService {
     turnId: string,
     cwd: string,
     prompt: string,
+    images: NormalizedImageAttachment[],
     model: string,
     thinkingLevel: string | undefined,
     historyBefore: PiHistoryMessage[],
@@ -721,6 +735,7 @@ export class CodingSessionService {
           backend: sessionRow.backend,
           cwd,
           prompt,
+          images: images.length > 0 ? images : undefined,
           mcpServers: this.mcp?.getAcpMcpServers(`http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`),
           model: acpModel,
           permissionMode: cfg.permissionMode || sessionRow.permissionMode,
@@ -801,6 +816,7 @@ export class CodingSessionService {
           sessionId: sessionRow.id,
           cwd,
           prompt,
+          images: images.length > 0 ? images : undefined,
           modelSelector: model || undefined,
           thinkingLevel,
           history: historyBefore,

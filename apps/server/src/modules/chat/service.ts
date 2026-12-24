@@ -1,6 +1,7 @@
 import { asc, desc, eq } from "drizzle-orm";
 import { chatGroups, chatMessages, chats, getAppConfig, prompts, type AppDb } from "../../db/index.ts";
 import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
+import { normalizeImageAttachments, type NormalizedImageAttachment } from "../../engines/images.ts";
 import type { UnifiedEventBus } from "../events/bus.ts";
 import type { MemoryService } from "../memory/service.ts";
 import type { ModelConfigService } from "../models/service.ts";
@@ -579,13 +580,15 @@ export class PureChatService {
       .filter((m) => m.status === "complete" && m.text)
       .map((m) => ({ role: m.role as "user" | "assistant", text: m.text }));
 
+    const normalizedImages = normalizeImageAttachments(input.images);
+
     const userMsg = this.appDb.db
       .insert(chatMessages)
       .values({
         chatId,
         role: "user",
         text: input.text,
-        imagesJson: JSON.stringify(input.images ?? []),
+        imagesJson: JSON.stringify(normalizedImages),
         status: "complete",
         createdAt: now,
         updatedAt: now,
@@ -660,6 +663,7 @@ export class PureChatService {
       resolved?.numericId ?? effectiveModelId,
       effectiveThinkingLevel || undefined,
       input.text,
+      normalizedImages,
       systemPrompt,
       history,
       abort.signal,
@@ -687,6 +691,7 @@ export class PureChatService {
     modelId: number,
     thinkingLevel: string | undefined,
     prompt: string,
+    images: NormalizedImageAttachment[],
     systemPrompt: string,
     history: PiHistoryMessage[],
     signal: AbortSignal,
@@ -714,6 +719,7 @@ export class PureChatService {
         mode: "pi-chat",
         sessionId: `chat_${chatId}`,
         prompt,
+        images: images.length > 0 ? images : undefined,
         modelSelector: modelId || undefined,
         thinkingLevel,
         systemPrompt: effectiveSystemPrompt || undefined,
