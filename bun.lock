@@ -21,7 +21,7 @@
     },
     "apps/server": {
       "name": "@dev-platform/server",
-      "version": "0.1.0",
+      "version": "2.0.0-alpha.3",
       "dependencies": {
         "@agentclientprotocol/sdk": "2.15.0",
         "@dev-platform/shared": "workspace:*",
@@ -39,7 +39,7 @@
     },
     "apps/web": {
       "name": "@dev-platform/web",
-      "version": "0.1.0",
+      "version": "2.0.0-alpha.3",
       "dependencies": {
         "@dev-platform/shared": "workspace:*",
         "@element-plus/icons-vue": "^2.3.2",
@@ -70,7 +70,7 @@
     },
     "packages/shared": {
       "name": "@dev-platform/shared",
-      "version": "0.1.0",
+      "version": "2.0.0-alpha.3",
       "dependencies": {
         "zod": "3.25.76",
       },
