@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {
+  ArrowDown,
+  ArrowRight,
   Brush,
   Close,
   Connection,
@@ -107,7 +109,7 @@ const aiItems = computed<NavItem[]>(() => [
   {
     key: 'models',
     label: '模型服务',
-    desc: '顶部快切服务，主体专注模型清单与能力配置',
+    desc: '查看所有已接入模型服务状态，或在左侧展开进入单个服务配置',
     icon: Cpu,
     keywords: '模型 服务 openai deepseek ollama embedding llm',
     badge: modelsStore.services.length > 0 ? modelsStore.services.length : undefined,
@@ -115,12 +117,17 @@ const aiItems = computed<NavItem[]>(() => [
   {
     key: 'agents',
     label: 'Agent 配置',
-    desc: '切换全局系统规则与各已注册 Agent 后端参数',
+    desc: '管理全局系统规则、查看已注册 Agent 状态，或在左侧展开进入单个后端设置',
     icon: Setting,
     keywords: 'agent 配置 全局 agents.md 权限 诊断 用量 模型目录',
-    badge: settingsStore.agents.length > 0 ? settingsStore.agents.length + 1 : undefined,
+    badge: settingsStore.agents.length > 0 ? settingsStore.agents.length : undefined,
   },
 ])
+
+const expandedGroups = reactive<Record<'models' | 'agents', boolean>>({
+  models: true,
+  agents: true,
+})
 
 function filterNavItems(items: NavItem[]): NavItem[] {
   const q = normalizedQuery.value
@@ -132,9 +139,6 @@ function filterNavItems(items: NavItem[]): NavItem[] {
 
 const visiblePrefItems = computed(() => filterNavItems(prefItems.value))
 const visibleEnvItems = computed(() => filterNavItems(envItems.value))
-const visibleAiItems = computed(() => filterNavItems(aiItems.value))
-
-const allNavItems = computed(() => [...prefItems.value, ...envItems.value, ...aiItems.value])
 
 const modelSubItems = computed(() =>
   modelsStore.services.map((s) => ({
@@ -146,23 +150,72 @@ const modelSubItems = computed(() =>
   })),
 )
 
-const agentSubItems = computed(() => [
-  { key: 'general', label: '全局规则', enabled: true },
-  ...settingsStore.agents.map((a) => ({
+const agentSubItems = computed(() =>
+  settingsStore.agents.map((a) => ({
     key: a.backend,
     label: agentsStore.backendLabel(a.backend),
     enabled: a.enabled,
   })),
-])
+)
+
+const filteredModelSubItems = computed(() => {
+  const q = normalizedQuery.value
+  if (!q) return modelSubItems.value
+  const parentMatches = aiItems.value[0].label.toLowerCase().includes(q) || aiItems.value[0].keywords.includes(q)
+  if (parentMatches) return modelSubItems.value
+  return modelSubItems.value.filter((s) => s.label.toLowerCase().includes(q))
+})
+
+const filteredAgentSubItems = computed(() => {
+  const q = normalizedQuery.value
+  if (!q) return agentSubItems.value
+  const parentMatches = aiItems.value[1].label.toLowerCase().includes(q) || aiItems.value[1].keywords.includes(q)
+  if (parentMatches) return agentSubItems.value
+  return agentSubItems.value.filter(
+    (a) => a.label.toLowerCase().includes(q) || a.key.toLowerCase().includes(q),
+  )
+})
+
+const visibleAiItems = computed(() => {
+  const q = normalizedQuery.value
+  if (!q) return aiItems.value
+  return aiItems.value.filter((item) => {
+    const parentMatches = item.label.toLowerCase().includes(q) || item.keywords.includes(q)
+    if (parentMatches) return true
+    if (item.key === 'models') return filteredModelSubItems.value.length > 0
+    if (item.key === 'agents') return filteredAgentSubItems.value.length > 0
+    return false
+  })
+})
+
+function isTreeExpanded(key: 'models' | 'agents'): boolean {
+  if (normalizedQuery.value) {
+    return key === 'models'
+      ? filteredModelSubItems.value.length > 0
+      : filteredAgentSubItems.value.length > 0
+  }
+  return expandedGroups[key]
+}
+
+function toggleTreeExpanded(key: 'models' | 'agents') {
+  expandedGroups[key] = !expandedGroups[key]
+}
+
+const allNavItems = computed(() => [...prefItems.value, ...envItems.value, ...aiItems.value])
 
 const activeModelServiceId = computed<number | undefined>(() => {
   if (currentTab.value !== 'models') return undefined
+  if (!props.activeSubKey) return undefined
   const raw = Number(props.activeSubKey)
   if (!Number.isNaN(raw) && modelsStore.services.some((s) => s.id === raw)) {
     return raw
   }
-  return modelsStore.services[0]?.id
+  return undefined
 })
+
+const showModelOverview = computed<boolean>(() =>
+  currentTab.value === 'models' && activeModelServiceId.value === undefined,
+)
 
 const activeAgentSection = computed<string>(() => {
   if (currentTab.value !== 'agents') return 'general'
@@ -170,6 +223,22 @@ const activeAgentSection = computed<string>(() => {
 })
 
 const currentHeaderMeta = computed(() => {
+  if (currentTab.value === 'models' && activeModelServiceId.value !== undefined) {
+    const srv = modelsStore.services.find((s) => s.id === activeModelServiceId.value)
+    if (srv) {
+      return {
+        title: srv.name,
+        desc: `模型服务 · ${srv.baseUrl}`,
+      }
+    }
+  }
+  if (currentTab.value === 'agents' && activeAgentSection.value !== 'general') {
+    const label = agentsStore.backendLabel(activeAgentSection.value)
+    return {
+      title: label,
+      desc: '管理该 Agent 后端的可执行文件路径、权限策略、模型目录与启动诊断',
+    }
+  }
   const found = allNavItems.value.find((i) => i.key === currentTab.value)
   if (found) {
     return { title: found.label, desc: found.desc }
@@ -208,7 +277,7 @@ watch(
 function selectTab(key: string) {
   emit('update:activeTab', key)
   if (key === 'models') {
-    emit('update:activeSubKey', modelsStore.services[0] ? String(modelsStore.services[0].id) : '')
+    emit('update:activeSubKey', '')
   } else if (key === 'agents') {
     emit('update:activeSubKey', 'general')
   } else {
@@ -217,18 +286,27 @@ function selectTab(key: string) {
 }
 
 function selectSubItem(groupKey: 'models' | 'agents', subKey: string) {
+  expandedGroups[groupKey] = true
   emit('update:activeTab', groupKey)
   emit('update:activeSubKey', subKey)
 }
 
 async function openCreateModelService() {
+  expandedGroups.models = true
   emit('update:activeTab', 'models')
   await nextTick()
   modelServiceRef.value?.openCreateService()
 }
 
 function onModelServiceSelected(id: number) {
+  if (id > 0) {
+    expandedGroups.models = true
+  }
   emit('update:activeSubKey', id > 0 ? String(id) : '')
+}
+
+function onAgentBackendSelected(backend: string) {
+  selectSubItem('agents', backend)
 }
 </script>
 
@@ -298,19 +376,102 @@ function onModelServiceSelected(id: number) {
 
           <div v-if="visibleAiItems.length > 0" class="settings-group">
             <div class="settings-group-title">AI 能力配置</div>
-            <button
+            <div
               v-for="item in visibleAiItems"
               :key="item.key"
-              type="button"
-              class="settings-nav-item"
-              :class="{ active: currentTab === item.key }"
-              :data-test="`settings-nav-${item.key}`"
-              @click="selectTab(item.key)"
+              class="settings-tree-group"
             >
-              <el-icon class="nav-item-icon"><component :is="item.icon" /></el-icon>
-              <span class="flex-1 truncate">{{ item.label }}</span>
-              <span v-if="item.badge !== undefined" class="nav-item-badge font-mono">{{ item.badge }}</span>
-            </button>
+              <div
+                class="settings-tree-parent"
+                :class="{
+                  active:
+                    currentTab === item.key &&
+                    (item.key === 'models' ? showModelOverview : activeAgentSection === 'general'),
+                }"
+              >
+                <button
+                  type="button"
+                  class="tree-chevron-btn"
+                  :aria-label="isTreeExpanded(item.key as 'models' | 'agents') ? `折叠${item.label}` : `展开${item.label}`"
+                  :data-test="`settings-tree-toggle-${item.key}`"
+                  @click.stop="toggleTreeExpanded(item.key as 'models' | 'agents')"
+                >
+                  <el-icon class="tree-chevron-icon">
+                    <ArrowDown v-if="isTreeExpanded(item.key as 'models' | 'agents')" />
+                    <ArrowRight v-else />
+                  </el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="tree-parent-label-btn"
+                  :data-test="`settings-nav-${item.key}`"
+                  @click="selectTab(item.key)"
+                >
+                  <el-icon class="nav-item-icon"><component :is="item.icon" /></el-icon>
+                  <span class="flex-1 truncate">{{ item.label }}</span>
+                  <span v-if="item.badge !== undefined && item.key !== 'models'" class="nav-item-badge font-mono">{{ item.badge }}</span>
+                </button>
+                <button
+                  v-if="item.key === 'models'"
+                  type="button"
+                  class="tree-add-btn"
+                  title="新增模型服务"
+                  aria-label="新增模型服务"
+                  data-test="settings-sub-add-model"
+                  @click.stop="openCreateModelService"
+                >
+                  <el-icon><Plus /></el-icon>
+                </button>
+              </div>
+
+              <!-- Model Service child nodes -->
+              <div
+                v-if="item.key === 'models' && isTreeExpanded('models')"
+                class="settings-tree-children"
+              >
+                <button
+                  v-for="srv in filteredModelSubItems"
+                  :key="srv.key"
+                  type="button"
+                  class="settings-tree-child"
+                  :class="{ active: currentTab === 'models' && String(activeModelServiceId) === srv.key }"
+                  :data-test="`settings-sub-model-${srv.key}`"
+                  @click="selectSubItem('models', srv.key)"
+                >
+                  <span
+                    class="status-dot-sm"
+                    :class="srv.enabled ? '' : 'status-dot-sm--muted'"
+                  />
+                  <span class="flex-1 truncate">{{ srv.label }}</span>
+                  <span class="tree-child-count font-mono">{{ srv.count }}</span>
+                </button>
+                <div v-if="filteredModelSubItems.length === 0" class="settings-tree-empty">
+                  {{ normalizedQuery ? '无匹配服务' : '暂无服务' }}
+                </div>
+              </div>
+
+              <!-- Agent backend child nodes -->
+              <div
+                v-if="item.key === 'agents' && isTreeExpanded('agents')"
+                class="settings-tree-children"
+              >
+                <button
+                  v-for="ag in filteredAgentSubItems"
+                  :key="ag.key"
+                  type="button"
+                  class="settings-tree-child"
+                  :class="{ active: currentTab === 'agents' && activeAgentSection === ag.key }"
+                  :data-test="`settings-sub-agent-${ag.key}`"
+                  @click="selectSubItem('agents', ag.key)"
+                >
+                  <span
+                    class="status-dot-sm"
+                    :class="ag.enabled ? '' : 'status-dot-sm--muted'"
+                  />
+                  <span class="flex-1 truncate">{{ ag.label }}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div
@@ -346,56 +507,6 @@ function onModelServiceSelected(id: number) {
           />
         </header>
 
-        <!-- Sub-navigation strip for multi-entity sections (Models / Agents) -->
-        <div v-if="currentTab === 'models'" class="settings-substrip settings-substrip--pills">
-          <div class="settings-substrip-scroll">
-            <button
-              v-for="srv in modelSubItems"
-              :key="srv.key"
-              type="button"
-              class="settings-service-pill"
-              :class="{ active: String(activeModelServiceId) === srv.key }"
-              :data-test="`settings-sub-model-${srv.key}`"
-              @click="selectSubItem('models', srv.key)"
-            >
-              <span
-                class="status-dot-sm"
-                :class="srv.enabled ? '' : 'status-dot-sm--muted'"
-              />
-              <span class="truncate">{{ srv.label }}</span>
-              <span class="pill-count font-mono">({{ srv.count }})</span>
-            </button>
-          </div>
-          <el-button
-            size="small"
-            :icon="Plus"
-            class="shrink-0"
-            data-test="settings-sub-add-model"
-            @click="openCreateModelService"
-          >
-            新增服务
-          </el-button>
-        </div>
-
-        <div v-else-if="currentTab === 'agents'" class="settings-substrip settings-substrip--tabs">
-          <button
-            v-for="ag in agentSubItems"
-            :key="ag.key"
-            type="button"
-            class="settings-subtab"
-            :class="{ active: activeAgentSection === ag.key }"
-            :data-test="`settings-sub-agent-${ag.key}`"
-            @click="selectSubItem('agents', ag.key)"
-          >
-            <span
-              v-if="ag.key !== 'general'"
-              class="status-dot-sm"
-              :class="ag.enabled ? '' : 'status-dot-sm--muted'"
-            />
-            <span>{{ ag.label }}</span>
-          </button>
-        </div>
-
         <div class="settings-content-body">
           <AppearanceSettings v-if="currentTab === 'appearance'" :hide-header="true" section="appearance" />
           <AppearanceSettings v-else-if="currentTab === 'writing'" :hide-header="true" section="writing" />
@@ -405,6 +516,7 @@ function onModelServiceSelected(id: number) {
             v-else-if="currentTab === 'models'"
             ref="modelServiceRef"
             :service-id="activeModelServiceId"
+            :overview="showModelOverview"
             :hide-header="true"
             @service-selected="onModelServiceSelected"
           />
@@ -412,6 +524,7 @@ function onModelServiceSelected(id: number) {
             v-else-if="currentTab === 'agents'"
             :section="activeAgentSection"
             :hide-header="true"
+            @select-backend="onAgentBackendSelected"
           />
         </div>
       </div>
@@ -430,8 +543,8 @@ function onModelServiceSelected(id: number) {
 }
 
 .settings-nav-col {
-  width: 204px;
-  flex: 0 0 204px;
+  width: 228px;
+  flex: 0 0 228px;
   background: var(--color-surface-muted);
   border-right: 1px solid var(--color-border);
   display: flex;
@@ -534,6 +647,154 @@ function onModelServiceSelected(id: number) {
   font-variant-numeric: tabular-nums;
 }
 
+.settings-tree-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-tree-parent {
+  width: 100%;
+  height: 30px;
+  padding: 0 4px 0 2px;
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  transition: background-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.settings-tree-parent:hover {
+  background: color-mix(in srgb, var(--color-surface) 75%, transparent);
+}
+
+.settings-tree-parent.active {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.tree-chevron-btn {
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.12s ease-out, background-color 0.12s ease-out;
+}
+
+.tree-chevron-btn:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-border) 50%, transparent);
+}
+
+.tree-chevron-icon {
+  font-size: var(--text-size-11);
+}
+
+.tree-parent-label-btn {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-size-12);
+  color: var(--color-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.settings-tree-parent.active .tree-parent-label-btn {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.settings-tree-parent.active .nav-item-icon {
+  color: var(--color-primary);
+}
+
+.tree-add-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.12s ease-out, background-color 0.12s ease-out;
+}
+
+.tree-add-btn:hover {
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary-soft) 80%, transparent);
+}
+
+.settings-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 20px;
+}
+
+.settings-tree-child {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-size-12);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.settings-tree-child:hover {
+  background: color-mix(in srgb, var(--color-surface) 70%, transparent);
+  color: var(--color-text);
+}
+
+.settings-tree-child.active {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.tree-child-count {
+  flex-shrink: 0;
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-tree-empty {
+  padding: 4px 8px;
+  font-size: var(--text-size-11);
+  color: var(--color-text-muted);
+}
+
 .settings-nav-empty {
   padding: 16px 8px;
   font-size: var(--text-size-12);
@@ -590,96 +851,6 @@ function onModelServiceSelected(id: number) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.settings-substrip {
-  padding: 0 24px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.settings-substrip--tabs {
-  gap: 20px;
-  overflow-x: auto;
-}
-
-.settings-subtab {
-  height: 36px;
-  padding: 0 2px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-size-12);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  transition: color 0.12s ease-out, border-color 0.12s ease-out;
-}
-
-.settings-subtab:hover {
-  color: var(--color-text);
-}
-
-.settings-subtab.active {
-  color: var(--color-primary);
-  font-weight: 600;
-  border-bottom-color: var(--color-accent);
-}
-
-.settings-substrip--pills {
-  padding-top: 8px;
-  padding-bottom: 8px;
-  justify-content: space-between;
-  gap: 10px;
-  background: var(--color-bg);
-}
-
-.settings-substrip-scroll {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  min-width: 0;
-}
-
-.settings-service-pill {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: var(--text-size-12);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: border-color 0.12s ease-out, background-color 0.12s ease-out, color 0.12s ease-out;
-}
-
-.settings-service-pill:hover {
-  border-color: var(--color-border-strong);
-}
-
-.settings-service-pill.active {
-  border-color: var(--color-accent);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
-.pill-count {
-  font-size: var(--text-size-11);
-  color: var(--color-text-muted);
-  font-weight: 400;
 }
 
 .settings-content-body {

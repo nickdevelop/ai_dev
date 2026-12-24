@@ -13,6 +13,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { ArrowRight } from '@element-plus/icons-vue'
 import { useSettingsStore } from '../../stores/settings'
 import { useAgentsStore } from '../../stores/agents'
 import { useModelsStore } from '../../stores/models'
@@ -42,6 +43,10 @@ const props = withDefaults(
     hideHeader: false,
   },
 )
+
+const emit = defineEmits<{
+  'select-backend': [backend: string]
+}>()
 
 const route = useRoute()
 const settings = useSettingsStore()
@@ -430,6 +435,13 @@ function diagnosticsTagType(backend: string): 'success' | 'warning' | 'danger' |
   return 'info'
 }
 
+function pathSourceSummary(pathSource?: string, path?: string): string {
+  if (pathSource === 'embedded') return '内置运行'
+  if (pathSource === 'auto') return path ? '自动检测' : '待检测'
+  if (pathSource === 'manual') return path ? '手动路径' : '未配置路径'
+  return path ? '已配置' : '未配置'
+}
+
 // Warnings and errors open the accordion by default; a healthy backend stays
 // collapsed. One item per collapse, so the model is a plain string array.
 function diagnosticsActive(backend: string): string[] {
@@ -532,6 +544,48 @@ function runDiagnostics() {
               </div>
             </div>
           </div>
+    </article>
+
+    <!-- Lightweight read-only registered Agent status list -->
+    <article
+      v-if="selectedBackend === 'general' && settings.agents.length > 0"
+      class="surface-card space-y-3 mt-4"
+      data-test="agent-registered-status-card"
+    >
+      <header class="surface-card-head">
+        <div>
+          <h2 class="surface-card-title">已注册 Agent 状态</h2>
+          <p class="surface-card-desc">只读概览各后端的启用与检测状态，点击任意行进入对应配置页。</p>
+        </div>
+      </header>
+
+      <div class="registered-agent-list">
+        <button
+          v-for="ag in settings.agents"
+          :key="ag.backend"
+          type="button"
+          class="registered-agent-row"
+          :data-test="`registered-agent-row-${ag.backend}`"
+          @click="emit('select-backend', ag.backend)"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <BackendIcon :backend="ag.backend" />
+            <span class="text-xs font-semibold text-platform-text truncate">{{ label(ag.backend) }}</span>
+            <code class="entity-id-chip font-mono">{{ ag.backend }}</code>
+          </div>
+          <div class="flex items-center gap-3 shrink-0">
+            <span class="text-2xs text-platform-text-muted">{{ pathSourceSummary(ag.pathSource, ag.path) }}</span>
+            <el-tag
+              size="small"
+              :type="ag.enabled ? 'success' : 'info'"
+              disable-transitions
+            >
+              {{ ag.enabled ? '已启用' : '已停用' }}
+            </el-tag>
+            <el-icon class="text-platform-text-muted"><ArrowRight /></el-icon>
+          </div>
+        </button>
+      </div>
     </article>
 
     <!-- Active agent backend card -->
@@ -1126,5 +1180,37 @@ function runDiagnostics() {
   color: var(--color-text);
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--color-border);
+}
+
+.registered-agent-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.registered-agent-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease-out;
+}
+
+.registered-agent-row:last-child {
+  border-bottom: none;
+}
+
+.registered-agent-row:hover {
+  background: var(--color-surface-muted);
 }
 </style>

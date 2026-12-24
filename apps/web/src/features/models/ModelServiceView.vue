@@ -28,6 +28,7 @@ import {
 import EntityFormDialog from '../../shared/components/EntityFormDialog.vue'
 import ListToolbar from '../../shared/components/ListToolbar.vue'
 import ListEmptyState from '../../shared/components/ListEmptyState.vue'
+import ModelServiceOverview from './ModelServiceOverview.vue'
 import ServiceFormDialog from './ServiceFormDialog.vue'
 import { formatTokens } from '../../shared/format'
 
@@ -35,9 +36,11 @@ const props = withDefaults(
   defineProps<{
     serviceId?: number
     hideHeader?: boolean
+    overview?: boolean
   }>(),
   {
     hideHeader: false,
+    overview: false,
   },
 )
 
@@ -682,7 +685,14 @@ const emptyHint = computed(() => {
     data-test="models-service-view"
     aria-label="模型管理"
   >
-    <template v-if="!activeService">
+    <template v-if="props.overview">
+      <ModelServiceOverview
+        @select="emit('service-selected', $event)"
+        @create="openCreateService"
+      />
+    </template>
+
+    <template v-else-if="!activeService">
       <header v-if="!props.hideHeader" class="page-header">
         <div class="page-header-left">
           <div class="page-title-row">
