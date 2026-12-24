@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
 
 function isWithinRoot(target: string, root: string): boolean {
   return target === root || target.startsWith(`${root}${sep}`);
@@ -52,4 +52,16 @@ export function resolveSafeProjectPath(rootPath: string, targetPath: string): st
   }
 
   return resolved;
+}
+
+/**
+ * Resolves a path for read-only file viewing/downloading.
+ * Absolute paths are permitted (e.g. agent artifacts outside the workspace),
+ * while relative paths remain strictly confined to the project root.
+ */
+export function resolveSafeReadablePath(rootPath: string, targetPath: string): string {
+  if (isAbsolute(targetPath)) {
+    return resolve(targetPath);
+  }
+  return resolveSafeProjectPath(rootPath, targetPath);
 }

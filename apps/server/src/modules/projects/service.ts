@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 import { getAppConfig, projects, setAppConfig, worktrees, type AppDb } from "../../db/index.ts";
-import { resolveSafeProjectPath } from "../../infra/fs-guard.ts";
+import { resolveSafeProjectPath, resolveSafeReadablePath } from "../../infra/fs-guard.ts";
 
 export interface ProjectDto {
   id: number;
@@ -394,7 +394,7 @@ export class ProjectService {
 
   getFileContent(projectId: number, relPath: string, worktreeId?: number) {
     const root = this.resolveWorkspaceDir(projectId, worktreeId);
-    const full = resolveSafeProjectPath(root, relPath);
+    const full = resolveSafeReadablePath(root, relPath);
     if (!existsSync(full) || statSync(full).isDirectory()) {
       throw new Error("file_not_found");
     }

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { basename, dirname, join } from "node:path";
 import { Hono } from "hono";
 import { discoverSkills } from "../../engines/pi/skills.ts";
-import { resolveSafeProjectPath } from "../../infra/fs-guard.ts";
+import { resolveSafeProjectPath, resolveSafeReadablePath } from "../../infra/fs-guard.ts";
 import { apiError } from "../../infra/http.ts";
 import { fileResponse } from "../../infra/runtime.ts";
 import type { ProjectService } from "./service.ts";
@@ -160,7 +160,11 @@ export function createProjectRoutes(svc: ProjectService): Hono {
     try {
       return c.json(svc.getFileContent(id, path, parseWorktreeId(c.req.query("worktreeId"))));
     } catch (err) {
-      return apiError(c, 404, err instanceof Error ? err.message : "file_not_found");
+      const msg = err instanceof Error ? err.message : "file_not_found";
+      if (msg.startsWith("Path escapes project root")) {
+        return apiError(c, 403, "path_escapes_project_root");
+      }
+      return apiError(c, 404, msg);
     }
   });
 
@@ -187,10 +191,14 @@ export function createProjectRoutes(svc: ProjectService): Hono {
     if (!path) return apiError(c, 400, "invalid_request");
     try {
       const root = svc.resolveWorkspaceDir(id, parseWorktreeId(c.req.query("worktreeId")));
-      const full = resolveSafeProjectPath(root, path);
+      const full = resolveSafeReadablePath(root, path);
       if (!existsSync(full) || statSync(full).isDirectory()) return apiError(c, 404, "file_not_found");
       return fileResponse(full);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.startsWith("Path escapes project root")) {
+        return apiError(c, 403, "path_escapes_project_root");
+      }
       return apiError(c, 404, "file_not_found");
     }
   });
@@ -202,12 +210,16 @@ export function createProjectRoutes(svc: ProjectService): Hono {
     if (!path) return apiError(c, 400, "invalid_request");
     try {
       const root = svc.resolveWorkspaceDir(id, parseWorktreeId(c.req.query("worktreeId")));
-      const full = resolveSafeProjectPath(root, path);
+      const full = resolveSafeReadablePath(root, path);
       if (!existsSync(full) || statSync(full).isDirectory()) return apiError(c, 404, "file_not_found");
       return fileResponse(full, undefined, {
         "Content-Disposition": `attachment; filename="${encodeURIComponent(basename(full))}"`,
       });
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.startsWith("Path escapes project root")) {
+        return apiError(c, 403, "path_escapes_project_root");
+      }
       return apiError(c, 404, "file_not_found");
     }
   });

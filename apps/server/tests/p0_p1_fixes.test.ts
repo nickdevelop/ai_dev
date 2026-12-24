@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createApp } from "../src/app.ts";
 import { LATEST_SCHEMA_VERSION, setAppConfig } from "../src/db/index.ts";
-import { resolveSafeProjectPath } from "../src/infra/fs-guard.ts";
+import { resolveSafeProjectPath, resolveSafeReadablePath } from "../src/infra/fs-guard.ts";
 import { UnifiedEventBus } from "../src/modules/events/bus.ts";
 
 const tempDirs: string[] = [];
@@ -100,6 +100,80 @@ describe("P0/P1 architecture review regression suite", () => {
 
     // Legitimate new file inside existing root remains allowed
     expect(resolveSafeProjectPath(root, "src/new-file.ts")).toBe(join(root, "src/new-file.ts"));
+  });
+
+  test("read-only file endpoints allow absolute paths outside root while keeping relative escapes and writes blocked", async () => {
+    const root = makeTempDir("proj-ro-");
+    const outside = makeTempDir("outside-ro-");
+    const reportFile = join(outside, "report.md");
+    writeFileSync(reportFile, "# External Report\nhello", "utf8");
+    symlinkSync(reportFile, join(root, "escape-link.md"));
+
+    // Unit level checks on resolveSafeReadablePath
+    expect(resolveSafeReadablePath(root, reportFile)).toBe(reportFile);
+    expect(() => resolveSafeReadablePath(root, "../secret.txt")).toThrow();
+    expect(() => resolveSafeReadablePath(root, "escape-link.md")).toThrow();
+
+    const dataDir = makeTempDir("data-ro-");
+    const runtime = createApp({ dataDir, adminPassword: "pw" });
+    try {
+      const { cookieHeader, csrfToken } = await loginCookie(runtime.app, "pw");
+      const headers = { Cookie: cookieHeader, "X-CSRF-Token": csrfToken };
+
+      const createRes = await runtime.app.request("/api/projects", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: root }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as { id: number };
+      const encodedAbs = encodeURIComponent(reportFile);
+
+      // GET content/raw/download allow absolute paths outside project root
+      const contentRes = await runtime.app.request(`/api/projects/${created.id}/files/content?path=${encodedAbs}`, {
+        headers,
+      });
+      expect(contentRes.status).toBe(200);
+      const contentJson = (await contentRes.json()) as { content: string };
+      expect(contentJson.content).toContain("# External Report");
+
+      const rawRes = await runtime.app.request(`/api/projects/${created.id}/files/raw?path=${encodedAbs}`, {
+        headers,
+      });
+      expect(rawRes.status).toBe(200);
+      expect(await rawRes.text()).toContain("# External Report");
+
+      const dlRes = await runtime.app.request(`/api/projects/${created.id}/files/download?path=${encodedAbs}`, {
+        headers,
+      });
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers.get("Content-Disposition")).toContain("attachment;");
+
+      // Relative traversal is still blocked with 403 and normalized error code
+      const relEscapeRes = await runtime.app.request(
+        `/api/projects/${created.id}/files/content?path=${encodeURIComponent("../secret.txt")}`,
+        { headers },
+      );
+      expect(relEscapeRes.status).toBe(403);
+      const relEscapeJson = (await relEscapeRes.json()) as { code: string };
+      expect(relEscapeJson.code).toBe("path_escapes_project_root");
+
+      // Write and delete operations remain strictly confined to project root
+      const writeRes = await runtime.app.request(`/api/projects/${created.id}/files/content`, {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: reportFile, content: "tampered" }),
+      });
+      expect(writeRes.status).toBe(400);
+
+      const delRes = await runtime.app.request(`/api/projects/${created.id}/files?path=${encodedAbs}`, {
+        method: "DELETE",
+        headers,
+      });
+      expect(delRes.status).toBe(400);
+    } finally {
+      runtime.close();
+    }
   });
 
   test("C-03: static SPA fallback prevents sibling prefix directory leak", async () => {

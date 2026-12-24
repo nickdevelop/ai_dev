@@ -114,15 +114,15 @@
 | `GET` | `/api/projects/:id/instances` | 查询项目活跃执行实例 |
 | `GET` | `/api/projects/:id/commands` | 获取项目可用斜杠命令与技能提示 |
 
-### 6.2 项目文件操作（均经 `resolveSafeProjectPath` 校验）
+### 6.2 项目文件操作（写/删/上传/预览经 `resolveSafeProjectPath` 校验；只读接口支持绝对路径）
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/api/projects/:id/files` | 列出项目文件扁平清单（支持 `worktreeId`） |
 | `GET` | `/api/projects/:id/files/search-content` | 按关键词/正则全文检索文件内容 |
 | `GET` | `/api/projects/:id/files/tree` | 按目录懒加载文件树节点 |
-| `GET` / `PUT` | `/api/projects/:id/files/content` | 读取 / 保存 UTF-8 文本文件内容 |
-| `GET` | `/api/projects/:id/files/raw` | 获取文件原始字节流（图片/PDF 等） |
-| `GET` | `/api/projects/:id/files/download` | 附件下载指定文件 |
+| `GET` / `PUT` | `/api/projects/:id/files/content` | 读取（经 `resolveSafeReadablePath`，支持绝对路径只读；相对路径越界返回 `403 path_escapes_project_root`） / 保存（严格限制在项目根内）UTF-8 文本文件内容 |
+| `GET` | `/api/projects/:id/files/raw` | 获取文件原始字节流（图片/PDF 等；经 `resolveSafeReadablePath`，支持绝对路径只读） |
+| `GET` | `/api/projects/:id/files/download` | 附件下载指定文件（经 `resolveSafeReadablePath`，支持绝对路径只读） |
 | `POST` | `/api/projects/:id/files/upload` | 上传文件到项目目录 |
 | `DELETE` | `/api/projects/:id/files` | 删除项目内指定文件 |
 | `POST` | `/api/projects/:id/files/preview-ticket` | 签发短时预览票据 |

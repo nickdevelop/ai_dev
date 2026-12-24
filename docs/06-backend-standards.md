@@ -45,7 +45,7 @@
 ## 3. 安全开发规范
 
 1. **默认安全监听**：服务端默认绑定 `127.0.0.1:8080`，仅当显式传入 `--host=0.0.0.0` 或 `HOST=0.0.0.0` 时对外网/局域网暴露。
-2. **路径穿越防护**：任何接收用户路径参数的接口或文件服务（文件读写、上传、删除、预览、知识库、静态 SPA fallback）**必须**调用 `resolveSafeProjectPath(root, userPath)`（包含 `realpathSync` 符号链接逃逸校验）。
+2. **路径穿越防护**：任何接收用户路径参数的写/删/上传/预览/知识库/静态 SPA fallback 接口**必须**调用 `resolveSafeProjectPath(root, userPath)`（包含 `realpathSync` 符号链接逃逸校验）。只读文件查看/下载接口（`GET /files/content`、`GET /files/raw`、`GET /files/download`）调用 `resolveSafeReadablePath(root, userPath)`：绝对路径允许只读访问，相对路径仍严格经 `resolveSafeProjectPath` 校验（越界返回 `403 path_escapes_project_root`）。
 3. **凭据加密落盘与 fail-closed**：API Key、MCP `env`/`headers` 及网关 Token 必须经 `SecretCipher.encrypt()` 加密后入库；接口响应中只返回 `hasKey: boolean` 或 `secretRef`。MCP 网关（`/mcp`）在密钥解密失败或未配置有效 Token 时必须 fail-closed 拒绝请求。
 4. **子进程生命周期管理**：所有通过 `spawnCompat` 启动的长生命周期外部命令（如 ACP Agent 与模型探测）在 Unix 下必须传入 `detached: true` 并绑定超时计时器与 `AbortSignal`，超时或中断时调用 `killProcessTree(pid)` 清理整棵进程树。
 
