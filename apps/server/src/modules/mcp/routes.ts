@@ -105,9 +105,18 @@ export function createMcpRoutes(mcp: McpService): Hono {
     const slug = c.req.param("slug");
     const body = await c.req.json<any>().catch(() => null);
     if (!body?.rawName) return apiError(c, 400, "invalid_request", "rawName is required");
-    const updated = mcp.updateToolConfig(slug, body);
-    if (!updated) return apiError(c, 404, "not_found");
-    return c.json(updated);
+    try {
+      const updated = mcp.updateToolConfig(slug, body);
+      if (!updated) return apiError(c, 404, "not_found");
+      return c.json(updated);
+    } catch (err) {
+      return apiError(
+        c,
+        400,
+        "mcp_server_disabled",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
   });
 
   return app;

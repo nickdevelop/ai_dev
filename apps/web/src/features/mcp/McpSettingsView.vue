@@ -876,12 +876,21 @@ function statusDotClass(status: string): string {
           <el-table :data="filteredTools" row-key="rowKey" height="100%" data-test="mcp-all-tools-table">
             <el-table-column label="启用" width="64">
               <template #default="{ row }">
-                <el-switch
-                  size="small"
-                  :model-value="row.enabled"
-                  :loading="mcpStore.updatingToolKey === `${row.server.slug}:${row.rawName}`"
-                  @update:model-value="(val: string | number | boolean) => handleToggleTool(row as AggregatedToolRow, Boolean(val))"
-                />
+                <el-tooltip
+                  :disabled="row.server.enabled"
+                  content="所属能力已停用，请先启用该能力"
+                  placement="top"
+                >
+                  <span>
+                    <el-switch
+                      size="small"
+                      :model-value="row.server.enabled && row.enabled"
+                      :disabled="!row.server.enabled"
+                      :loading="mcpStore.updatingToolKey === `${row.server.slug}:${row.rawName}`"
+                      @update:model-value="(val: string | number | boolean) => handleToggleTool(row as AggregatedToolRow, Boolean(val))"
+                    />
+                  </span>
+                </el-tooltip>
               </template>
             </el-table-column>
 

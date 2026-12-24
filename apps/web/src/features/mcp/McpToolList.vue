@@ -61,13 +61,22 @@ function openEdit(tool: McpToolSummary) {
     <el-table v-else :data="server.tools" row-key="rawName" size="small">
       <el-table-column label="启用" width="64">
         <template #default="{ row }">
-          <el-switch
-            size="small"
-            :model-value="row.enabled"
-            :loading="isToggling(row as McpToolSummary)"
-            :data-test="`switch-mcp-tool-${row.rawName}`"
-            @update:model-value="(val: string | number | boolean) => handleToggle(row as McpToolSummary, Boolean(val))"
-          />
+          <el-tooltip
+            :disabled="server.enabled"
+            content="所属能力已停用，请先启用该能力"
+            placement="top"
+          >
+            <span>
+              <el-switch
+                size="small"
+                :model-value="server.enabled && row.enabled"
+                :disabled="!server.enabled"
+                :loading="isToggling(row as McpToolSummary)"
+                :data-test="`switch-mcp-tool-${row.rawName}`"
+                @update:model-value="(val: string | number | boolean) => handleToggle(row as McpToolSummary, Boolean(val))"
+              />
+            </span>
+          </el-tooltip>
         </template>
       </el-table-column>
 

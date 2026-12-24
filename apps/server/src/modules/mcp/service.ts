@@ -266,7 +266,7 @@ export class McpService {
           customDescription: cfg?.customDescription || undefined,
           inputSchema: t.inputSchema,
           readOnly: false,
-          enabled: cfg ? cfg.enabled : true,
+          enabled: serverEnabled ? (cfg ? cfg.enabled : true) : false,
           serverSlug: provider.slug,
           kind: "builtin",
         };
@@ -579,6 +579,13 @@ export class McpService {
     const isBuiltin = !srv && this.platformProviders.has(slug);
     if (!srv && !isBuiltin) return null;
 
+    const serverEnabled = srv
+      ? Boolean(srv.enabled)
+      : this.getBuiltinEnabledMap()[slug] !== false;
+    if (!serverEnabled && input.enabled === true) {
+      throw new Error("所属能力已停用，请先启用该能力后再开启工具");
+    }
+
     const existing = this.appDb.db
       .select()
       .from(mcpToolConfigs)
@@ -664,7 +671,7 @@ export class McpService {
         customDescription: ov?.customDescription || undefined,
         inputSchema: t.inputSchema,
         readOnly: Boolean(t.readOnly),
-        enabled: ov ? ov.enabled : true,
+        enabled: r.enabled ? (ov ? ov.enabled : true) : false,
         serverSlug: r.slug,
         kind: r.kind,
       };
