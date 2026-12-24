@@ -14,6 +14,7 @@ import ComposerDropdown from '../composer/dropdown/ComposerDropdown.vue'
 import { useComposerDropdown } from '../composer/dropdown/useComposerDropdown'
 import ComposerImageTray from '../composer/ComposerImageTray.vue'
 import ImagePreviewModal from '../rendering/ImagePreviewModal.vue'
+import ThinkingLevelSelect from '../../../shared/components/ThinkingLevelSelect.vue'
 import ChatModelSelect from './ChatModelSelect.vue'
 import {
   imageAttachmentFromFile,
@@ -27,6 +28,8 @@ const props = defineProps<{
   text: string
   images: ImageAttachment[]
   modelId: number | null
+  thinkingLevel?: string
+  thinkingLevels?: string[]
   running: boolean
   disabled?: boolean
   hasModels: boolean
@@ -48,6 +51,7 @@ const emit = defineEmits<{
   'update:text': [value: string]
   'update:images': [value: ImageAttachment[]]
   'update:modelId': [value: number]
+  'update:thinkingLevel': [value: string]
   'update:knowledgeDocs': [value: AttachedKnowledgeDocTag[]]
   send: []
   stop: []
@@ -347,6 +351,13 @@ function closePreview() {
           :disabled="props.running"
           :fallback-label="props.modelFallbackLabel"
           @update:model-value="emit('update:modelId', $event)"
+        />
+        <ThinkingLevelSelect
+          v-if="props.thinkingLevels && props.thinkingLevels.length > 0"
+          :model-value="props.thinkingLevel ?? ''"
+          :options="props.thinkingLevels"
+          :disabled="props.running"
+          @update:model-value="emit('update:thinkingLevel', $event)"
         />
       </template>
 

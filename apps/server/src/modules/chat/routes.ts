@@ -27,6 +27,7 @@ export function createChatRoutes(svc: PureChatService, piEngine: PiEngine): Hono
     const created = svc.createChat({
       groupId: typeof body.groupId === "number" ? body.groupId : undefined,
       modelId: Number(body.modelId) || 0,
+      thinkingLevel: typeof body.thinkingLevel === "string" ? body.thinkingLevel : undefined,
       text: body.text,
       images: Array.isArray(body.images) ? body.images : undefined,
     });
@@ -127,6 +128,7 @@ export function createChatRoutes(svc: PureChatService, piEngine: PiEngine): Hono
     }
     const updated = svc.sendMessage(id, {
       modelId: body.modelId ? Number(body.modelId) : undefined,
+      thinkingLevel: typeof body.thinkingLevel === "string" ? body.thinkingLevel : undefined,
       text: body.text,
       images: Array.isArray(body.images) ? body.images : undefined,
     });

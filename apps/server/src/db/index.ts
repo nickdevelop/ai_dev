@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS models (
   supports_text INTEGER NOT NULL DEFAULT 1,
   supports_image INTEGER NOT NULL DEFAULT 0,
   supports_tools INTEGER NOT NULL DEFAULT 1,
+  reasoning INTEGER NOT NULL DEFAULT 0,
+  default_thinking_level TEXT NOT NULL DEFAULT '',
+  api TEXT NOT NULL DEFAULT '',
+  thinking_level_map_json TEXT NOT NULL DEFAULT '{}',
+  compat_json TEXT NOT NULL DEFAULT '{}',
   context_tokens INTEGER NOT NULL DEFAULT 128000,
   output_tokens INTEGER NOT NULL DEFAULT 8192,
   dimensions INTEGER NOT NULL DEFAULT 0,
@@ -119,6 +124,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   worktree_id INTEGER NOT NULL DEFAULT 0,
   title TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
+  thinking_level TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT '',
   permission_mode TEXT NOT NULL DEFAULT 'default',
   execution_mode TEXT NOT NULL DEFAULT 'build',
@@ -172,6 +178,7 @@ CREATE TABLE IF NOT EXISTS chats (
   title TEXT NOT NULL DEFAULT '新对话',
   model_id INTEGER NOT NULL DEFAULT 0,
   model_name TEXT NOT NULL DEFAULT '',
+  thinking_level TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -187,6 +194,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   status TEXT NOT NULL DEFAULT 'complete',
   model_id INTEGER,
   model_name TEXT NOT NULL DEFAULT '',
+  thinking_level TEXT NOT NULL DEFAULT '',
   usage_json TEXT NOT NULL DEFAULT '',
   error_code TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
@@ -459,6 +467,43 @@ const DB_MIGRATIONS: DbMigration[] = [
     up: (raw) => {
       raw.exec("DROP TABLE IF EXISTS coder_plugins;");
       raw.exec("DROP TABLE IF EXISTS messages_fts;");
+    },
+  },
+  {
+    version: 3,
+    name: "add_model_thinking_columns",
+    up: (raw) => {
+      const modelCols = getColumnNames(raw, "models");
+      if (!modelCols.has("reasoning")) {
+        raw.exec("ALTER TABLE models ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0;");
+      }
+      if (!modelCols.has("default_thinking_level")) {
+        raw.exec("ALTER TABLE models ADD COLUMN default_thinking_level TEXT NOT NULL DEFAULT '';");
+      }
+      if (!modelCols.has("api")) {
+        raw.exec("ALTER TABLE models ADD COLUMN api TEXT NOT NULL DEFAULT '';");
+      }
+      if (!modelCols.has("thinking_level_map_json")) {
+        raw.exec("ALTER TABLE models ADD COLUMN thinking_level_map_json TEXT NOT NULL DEFAULT '{}';");
+      }
+      if (!modelCols.has("compat_json")) {
+        raw.exec("ALTER TABLE models ADD COLUMN compat_json TEXT NOT NULL DEFAULT '{}';");
+      }
+
+      const sessionCols = getColumnNames(raw, "sessions");
+      if (!sessionCols.has("thinking_level")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN thinking_level TEXT NOT NULL DEFAULT '';");
+      }
+
+      const chatCols = getColumnNames(raw, "chats");
+      if (!chatCols.has("thinking_level")) {
+        raw.exec("ALTER TABLE chats ADD COLUMN thinking_level TEXT NOT NULL DEFAULT '';");
+      }
+
+      const chatMsgCols = getColumnNames(raw, "chat_messages");
+      if (!chatMsgCols.has("thinking_level")) {
+        raw.exec("ALTER TABLE chat_messages ADD COLUMN thinking_level TEXT NOT NULL DEFAULT '';");
+      }
     },
   },
 ];

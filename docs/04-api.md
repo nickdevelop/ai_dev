@@ -64,9 +64,9 @@
 | `POST` | `/api/model-services/fetch-models` | 向目标 `baseUrl/models` 拉取远程可用模型清单（支持传 `apiKey` 或 `secretRef`） |
 | `PUT` | `/api/model-services/:id` | 更新模型服务商配置（空 `apiKey` 保留原密钥） |
 | `DELETE` | `/api/model-services/:id` | 删除模型服务商并级联删除下属模型 |
-| `POST` | `/api/model-services/:id/models` | 为指定服务新增模型配置（`modelId`, `name`, `modelType`, 能力开关, Token 上限） |
+| `POST` | `/api/model-services/:id/models` | 为指定服务新增模型配置（`modelId`, `name`, `modelType`, 能力开关, `reasoning`, `defaultThinkingLevel`, `api`, `thinkingLevelMap`, `compat`, Token 上限） |
 | `POST` | `/api/models/test` | 测试模型连通性（Body: `{ baseUrl, apiKey \| secretRef, modelId, modelType }`），返回 `{ modelId, latencyMs }` |
-| `PUT` | `/api/models/:id` | 更新单个模型配置 |
+| `PUT` | `/api/models/:id` | 更新单个模型配置（含 `reasoning`, `defaultThinkingLevel`, `api`, `thinkingLevelMap`, `compat`） |
 | `DELETE` | `/api/models/:id` | 删除单个模型 |
 
 ---
@@ -92,7 +92,7 @@
 | `GET` | `/api/agent-backends` | 获取有序后端元数据列表（名称、短名、主题色、可用状态） |
 | `GET` | `/api/agent-backends/diagnostics` | 获取全部后端环境诊断信息 |
 | `GET` | `/api/agent-backends/:backend/usage` | 获取指定后端会话与 Token 用量统计 |
-| `GET` | `/api/agent-backends/:backend/models` | 获取指定后端可用模型列表（`builtin` 动态汇总模型服务；ACP 后端读 `agent_models`） |
+| `GET` | `/api/agent-backends/:backend/models` | 获取指定后端可用模型列表（`builtin` 动态汇总模型服务并返回 `reasoning`/`thinkingLevels`/`defaultThinkingLevel`/`variants`；ACP 后端读 `agent_models`） |
 | `POST` | `/api/agent-backends/:backend/models/refresh` | 触发外部 ACP Agent 实时探测并刷新本地模型目录 |
 | `PATCH` | `/api/agent-backends/:backend/models` | 单个切换 ACP 模型启用状态或显示配置（Body: `{ modelId, enabled, ... }`；`builtin` 返回 `400 managed_in_models`） |
 | `PUT` | `/api/agent-backends/:backend/models/enabled` | 批量更新某 ACP 后端已启用模型集合（`builtin` 返回 `400 managed_in_models`） |
@@ -213,6 +213,7 @@
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
+| `GET` / `PUT` | `/api/settings/model-defaults` | 读取 / 更新全局默认模型思考级别（`{ defaultThinkingLevel }`，`pi-code` 与 `pi-chat` 共用，默认 `"medium"`） |
 | `GET` / `PUT` | `/api/settings/appearance` | 读取 / 更新外观主题与字号设置 |
 | `GET` / `PUT` | `/api/settings/quick-assistant` | 读取 / 更新快捷助手配置 |
 | `GET` / `PUT` | `/api/settings/prompt-polish` | 读取 / 更新提示词润色配置 |

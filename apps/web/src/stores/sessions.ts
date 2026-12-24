@@ -1178,6 +1178,7 @@ export const useSessionsStore = defineStore('sessions', {
       model?: string,
       images?: ImageAttachment[],
       executionMode?: ExecutionMode,
+      thinkingLevel?: string,
     ) {
       const trimmed = text.trim()
       if (trimmed === '' && (!images || images.length === 0)) return null
@@ -1198,6 +1199,7 @@ export const useSessionsStore = defineStore('sessions', {
       try {
         const body: SendMessageBody = { text: trimmed }
         if (model) body.model = model
+        if (thinkingLevel) body.thinkingLevel = thinkingLevel
         if (executionMode) body.executionMode = executionMode
         if (images && images.length > 0) body.images = images
         const updated = await sendProjectSessionMessage(projectId, sessionId, body)

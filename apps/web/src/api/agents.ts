@@ -117,6 +117,9 @@ export interface ModelInfo {
   name: string
   provider: string
   variants?: string[]
+  reasoning?: boolean
+  thinkingLevels?: string[]
+  defaultThinkingLevel?: string
   contextLimit?: number
   supportsImages?: boolean
   enabled?: boolean

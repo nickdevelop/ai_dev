@@ -9,6 +9,10 @@ import {
   setAppConfig,
   type AppDb,
 } from "../../db/index.ts";
+import {
+  DEFAULT_GLOBAL_THINKING_LEVEL,
+  normalizeThinkingLevel,
+} from "../../engines/pi/model-config.ts";
 import { apiError } from "../../infra/http.ts";
 import type { PureChatService } from "../chat/service.ts";
 
@@ -31,6 +35,33 @@ const DEFAULT_PROMPT_POLISH = {
 export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hono {
   const app = new Hono();
   const agentsMdPath = join(appDb.dataDir, "AGENTS.md");
+
+  // Global model defaults (shared by pi-code and pi-chat)
+  app.get("/model-defaults", (c) => {
+    const stored = getAppConfig<{ defaultThinkingLevel?: string }>(
+      appDb,
+      "settings.model_defaults",
+      { defaultThinkingLevel: DEFAULT_GLOBAL_THINKING_LEVEL },
+    );
+    return c.json({
+      defaultThinkingLevel:
+        normalizeThinkingLevel(stored?.defaultThinkingLevel) ?? DEFAULT_GLOBAL_THINKING_LEVEL,
+    });
+  });
+
+  app.put("/model-defaults", async (c) => {
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body) return apiError(c, 400, "invalid_request");
+    const nextLevel = normalizeThinkingLevel(body.defaultThinkingLevel);
+    if (body.defaultThinkingLevel !== undefined && !nextLevel) {
+      return apiError(c, 400, "invalid_thinking_level", "不支持的思考级别");
+    }
+    const next = {
+      defaultThinkingLevel: nextLevel ?? DEFAULT_GLOBAL_THINKING_LEVEL,
+    };
+    setAppConfig(appDb, "settings.model_defaults", next);
+    return c.json(next);
+  });
 
   // Appearance
   app.get("/appearance", (c) => {

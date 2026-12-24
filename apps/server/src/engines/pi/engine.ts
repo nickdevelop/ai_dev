@@ -1,6 +1,8 @@
 import { join } from "node:path";
+import type { ModelThinkingLevel } from "@dev-platform/shared";
 import { Agent, type AgentEvent, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, InMemoryCredentialStore, type Message, type Model } from "@earendil-works/pi-ai";
+import { streamSimple } from "@earendil-works/pi-ai/compat";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -15,6 +17,13 @@ import type { AppDb } from "../../db/index.ts";
 import type { McpService } from "../../modules/mcp/service.ts";
 import type { ModelConfigService } from "../../modules/models/service.ts";
 import type { InteractionCoordinator } from "../elicitation.ts";
+import {
+  buildPiModelFromSpec,
+  getLastRecordedThinkingLevel,
+  inferProviderProtocol,
+  normalizeThinkingLevel,
+  resolveEffectiveThinkingLevel,
+} from "./model-config.ts";
 import { SqlitePiSessionStore } from "./session-store.ts";
 import { createProviderStreamFn } from "./stream-bridge.ts";
 
@@ -55,6 +64,7 @@ export interface PiRunRequest {
   cwd?: string;
   prompt: string;
   modelSelector?: number | string;
+  thinkingLevel?: string;
   systemPrompt?: string;
   enableMcp?: boolean;
   enabledMcpServers?: string[];
@@ -67,6 +77,7 @@ export interface PiRunRequest {
 export interface PiRunResult {
   text: string;
   reasoning: string;
+  thinkingLevel?: ModelThinkingLevel;
   usage?: {
     input: number;
     output: number;
@@ -116,21 +127,6 @@ function toAgentMessages(history: PiHistoryMessage[]): AgentMessage[] {
   return out;
 }
 
-function inferProviderProtocol(baseUrl: string, serviceName: string): {
-  providerType: "openai-compatible" | "anthropic" | "google";
-  api: "openai-completions" | "anthropic-messages" | "google-generative-ai";
-} {
-  const lowerUrl = baseUrl.toLowerCase();
-  const lowerName = serviceName.toLowerCase();
-  if (lowerUrl.includes("api.anthropic.com") || lowerUrl.includes("/anthropic") || lowerName.includes("anthropic")) {
-    return { providerType: "anthropic", api: "anthropic-messages" };
-  }
-  if (lowerUrl.includes("generativelanguage.googleapis.com") || lowerName.includes("gemini")) {
-    return { providerType: "google", api: "google-generative-ai" };
-  }
-  return { providerType: "openai-compatible", api: "openai-completions" };
-}
-
 function getAllFileEntries(sessionManager: SessionManager): FileEntry[] {
   const header = sessionManager.getHeader();
   const entries = sessionManager.getEntries();
@@ -162,6 +158,7 @@ export class PiEngine {
     model: Model<any>;
     streamFn: StreamFn;
     providerType: "openai-compatible" | "anthropic" | "google";
+    modelDefaultLevel?: ModelThinkingLevel;
   } {
     if (this.options.customStreamFn) {
       const model: Model<any> = {
@@ -184,47 +181,65 @@ export class PiEngine {
       throw new Error("未配置可用模型，请先在「模型管理」中添加并启用模型服务");
     }
 
-    const { providerType, api } = inferProviderProtocol(cred.baseUrl, cred.serviceName);
-    const model: Model<any> = {
+    const { providerType } = inferProviderProtocol(cred.baseUrl, cred.serviceName, cred.api);
+    const model = buildPiModelFromSpec({
       id: cred.modelId,
       name: cred.modelName,
-      api,
       provider: cred.serviceName,
       baseUrl: cred.baseUrl,
-      reasoning: true,
-      input: cred.supportsImage ? ["text", "image"] : ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: cred.contextTokens || 128_000,
-      maxTokens: cred.outputTokens || 8192,
-    } as Model<any>;
+      api: cred.api,
+      reasoning: cred.reasoning,
+      supportsImage: cred.supportsImage,
+      contextTokens: cred.contextTokens,
+      outputTokens: cred.outputTokens,
+      thinkingLevelMap: cred.thinkingLevelMap,
+      compat: cred.compat,
+    });
 
-    const streamFn = createProviderStreamFn(
-      {
-        provider: {
-          id: String(cred.serviceId),
-          name: cred.serviceName,
-          providerType,
-          baseUrl: cred.baseUrl,
-          models: [
-            {
-              id: cred.modelId,
-              name: cred.modelName,
-              reasoning: true,
-              contextWindow: cred.contextTokens || 128_000,
-              maxTokens: cred.outputTokens || 8192,
+    // Preserve injected HTTP fetchers used in integration tests; otherwise use
+    // pi-ai's native streamSimple so pi-chat matches pi-code's thinking semantics.
+    const streamFn: StreamFn = this.options.fetcher
+      ? createProviderStreamFn(
+          {
+            provider: {
+              id: String(cred.serviceId),
+              name: cred.serviceName,
+              providerType,
+              baseUrl: cred.baseUrl,
+              models: [
+                {
+                  id: cred.modelId,
+                  name: cred.modelName,
+                  reasoning: cred.reasoning,
+                  defaultThinkingLevel: cred.defaultThinkingLevel,
+                  api: cred.api,
+                  thinkingLevelMap: cred.thinkingLevelMap,
+                  compat: cred.compat,
+                  contextWindow: cred.contextTokens || 128_000,
+                  maxTokens: cred.outputTokens || 8192,
+                },
+              ],
+              isDefault: true,
+              apiKeyMasked: cred.apiKey ? "****" : "",
+              updatedAt: 0,
             },
-          ],
-          isDefault: true,
-          apiKeyMasked: cred.apiKey ? "****" : "",
-          updatedAt: 0,
-        },
-        apiKey: cred.apiKey,
-        modelId: cred.modelId,
-      },
-      this.options.fetcher,
-    );
+            apiKey: cred.apiKey,
+            modelId: cred.modelId,
+          },
+          this.options.fetcher,
+        )
+      : (m, context, options) =>
+          streamSimple(m, context, {
+            ...options,
+            ...(cred.apiKey ? { apiKey: cred.apiKey } : {}),
+          });
 
-    return { model, streamFn, providerType };
+    return {
+      model,
+      streamFn,
+      providerType,
+      modelDefaultLevel: cred.defaultThinkingLevel,
+    };
   }
 
   /**
@@ -283,6 +298,7 @@ export class PiEngine {
 
     let selectedModel: Model<any>;
     let overrideStreamFn: StreamFn | undefined;
+    let modelDefaultLevel: ModelThinkingLevel | undefined;
 
     if (this.options.customStreamFn) {
       const id = typeof req.modelSelector === "string" && req.modelSelector ? req.modelSelector : "test-model";
@@ -322,10 +338,13 @@ export class PiEngine {
         throw new Error("未配置可用模型，请先在「模型管理」中添加并启用模型服务");
       }
 
-      const { providerType, api } = inferProviderProtocol(cred.baseUrl, cred.serviceName);
+      const { providerType, api } = inferProviderProtocol(cred.baseUrl, cred.serviceName, cred.api);
       const providerId = cred.serviceName || `provider-${cred.serviceId}`;
       const contextWindow = cred.contextTokens || 128_000;
       const maxTokens = cred.outputTokens || 8192;
+      modelDefaultLevel = cred.defaultThinkingLevel;
+      const hasThinkingMap = Object.keys(cred.thinkingLevelMap).length > 0;
+      const hasCompat = Object.keys(cred.compat).length > 0;
 
       modelRuntime.registerProvider(providerId, {
         baseUrl: cred.baseUrl,
@@ -335,29 +354,34 @@ export class PiEngine {
           {
             id: cred.modelId,
             name: cred.modelName,
-            reasoning: true,
+            reasoning: cred.reasoning,
             input: cred.supportsImage ? ["text", "image"] : ["text"],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             contextWindow,
             maxTokens,
+            ...(hasThinkingMap ? { thinkingLevelMap: cred.thinkingLevelMap } : {}),
+            ...(hasCompat ? { compat: cred.compat as any } : {}),
           },
         ],
       });
       await modelRuntime.setRuntimeApiKey(providerId, cred.apiKey || "sk-placeholder");
 
       const resolved = modelRuntime.getModel(providerId, cred.modelId);
-      selectedModel = resolved ?? ({
-        id: cred.modelId,
-        name: cred.modelName,
-        api,
-        provider: providerId,
-        baseUrl: cred.baseUrl,
-        reasoning: true,
-        input: cred.supportsImage ? ["text", "image"] : ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow,
-        maxTokens,
-      } as Model<any>);
+      selectedModel =
+        resolved ??
+        buildPiModelFromSpec({
+          id: cred.modelId,
+          name: cred.modelName,
+          provider: providerId,
+          baseUrl: cred.baseUrl,
+          api,
+          reasoning: cred.reasoning,
+          supportsImage: cred.supportsImage,
+          contextTokens: contextWindow,
+          outputTokens: maxTokens,
+          thinkingLevelMap: cred.thinkingLevelMap,
+          compat: cred.compat,
+        });
 
       // Preserve injected HTTP fetchers used in integration tests
       if (this.options.fetcher) {
@@ -372,7 +396,11 @@ export class PiEngine {
                 {
                   id: cred.modelId,
                   name: cred.modelName,
-                  reasoning: true,
+                  reasoning: cred.reasoning,
+                  defaultThinkingLevel: cred.defaultThinkingLevel,
+                  api: cred.api,
+                  thinkingLevelMap: cred.thinkingLevelMap,
+                  compat: cred.compat,
                   contextWindow,
                   maxTokens,
                 },
@@ -397,8 +425,28 @@ export class PiEngine {
     );
     const initialEntryCount = getAllFileEntries(sessionManager).length;
 
+    const globalDefaultLevel = this.options.modelConfig.getModelDefaults().defaultThinkingLevel;
+    const sessionEntryLevel = getLastRecordedThinkingLevel(savedEntries);
+    const explicitFromSelector =
+      typeof req.modelSelector === "string" && req.modelSelector.includes("#")
+        ? normalizeThinkingLevel(req.modelSelector.slice(req.modelSelector.lastIndexOf("#") + 1))
+        : undefined;
+    const effectiveThinkingLevel = resolveEffectiveThinkingLevel({
+      model: selectedModel,
+      explicitLevel: req.thinkingLevel ?? explicitFromSelector,
+      sessionEntryLevel,
+      modelDefaultLevel,
+      globalDefaultLevel,
+    });
+
+    const modelThinkingLevels: Record<string, ModelThinkingLevel> = {};
+    if (modelDefaultLevel) {
+      modelThinkingLevels[`${String(selectedModel.provider)}/${selectedModel.id}`] = modelDefaultLevel;
+    }
+
     const settingsManager = SettingsManager.inMemory({
-      defaultThinkingLevel: "medium",
+      defaultThinkingLevel: globalDefaultLevel,
+      ...(Object.keys(modelThinkingLevels).length > 0 ? { modelThinkingLevels } : {}),
     });
 
     const resourceLoader = new DefaultResourceLoader({
@@ -420,6 +468,7 @@ export class PiEngine {
       agentDir,
       modelRuntime,
       model: selectedModel,
+      thinkingLevel: effectiveThinkingLevel,
       settingsManager,
       sessionManager,
       resourceLoader,
@@ -435,7 +484,12 @@ export class PiEngine {
     };
     req.signal.addEventListener("abort", onAbort, { once: true });
 
-    const messageModel = { id: selectedModel.id, provider: String(selectedModel.provider) };
+    const actualThinkingLevel = session.thinkingLevel as ModelThinkingLevel;
+    const messageModel = {
+      id: selectedModel.id,
+      provider: String(selectedModel.provider),
+      ...(selectedModel.reasoning ? { variant: actualThinkingLevel } : {}),
+    };
     let fullText = "";
     let fullReasoning = "";
     let pendingThinking = "";
@@ -498,7 +552,12 @@ export class PiEngine {
       await session.prompt(req.prompt);
       flushThinking();
       req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
-      return { text: fullText, reasoning: fullReasoning, usage: lastUsage };
+      return {
+        text: fullText,
+        reasoning: fullReasoning,
+        thinkingLevel: selectedModel.reasoning ? actualThinkingLevel : undefined,
+        usage: lastUsage,
+      };
     } finally {
       flushThinking();
       unsubscribe();
@@ -513,7 +572,18 @@ export class PiEngine {
 
   /** Lightweight chat mode (`pi-chat`) with optional MCP tools. */
   private async runChatTurn(req: PiRunRequest): Promise<PiRunResult> {
-    const { model, streamFn } = this.resolveChatModelAndStream(req.modelSelector);
+    const { model, streamFn, modelDefaultLevel } = this.resolveChatModelAndStream(req.modelSelector);
+    const globalDefaultLevel = this.options.modelConfig.getModelDefaults().defaultThinkingLevel;
+    const explicitFromSelector =
+      typeof req.modelSelector === "string" && req.modelSelector.includes("#")
+        ? normalizeThinkingLevel(req.modelSelector.slice(req.modelSelector.lastIndexOf("#") + 1))
+        : undefined;
+    const effectiveThinkingLevel = resolveEffectiveThinkingLevel({
+      model,
+      explicitLevel: req.thinkingLevel ?? explicitFromSelector,
+      modelDefaultLevel,
+      globalDefaultLevel,
+    });
 
     const mcpTools: any[] = [];
     if (this.options.mcp && req.enableMcp) {
@@ -546,7 +616,7 @@ export class PiEngine {
       initialState: {
         systemPrompt,
         model,
-        thinkingLevel: "off",
+        thinkingLevel: effectiveThinkingLevel,
         tools: mcpTools,
         messages: toAgentMessages(req.history),
       },
@@ -556,7 +626,11 @@ export class PiEngine {
     const onAbort = () => agent.abort();
     req.signal.addEventListener("abort", onAbort, { once: true });
 
-    const messageModel = { id: model.id, provider: String(model.provider) };
+    const messageModel = {
+      id: model.id,
+      provider: String(model.provider),
+      ...(model.reasoning ? { variant: effectiveThinkingLevel } : {}),
+    };
     let fullText = "";
     let fullReasoning = "";
     let pendingThinking = "";
@@ -619,7 +693,12 @@ export class PiEngine {
       await agent.prompt(req.prompt);
       flushThinking();
       req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
-      return { text: fullText, reasoning: fullReasoning, usage: lastUsage };
+      return {
+        text: fullText,
+        reasoning: fullReasoning,
+        thinkingLevel: model.reasoning ? effectiveThinkingLevel : undefined,
+        usage: lastUsage,
+      };
     } finally {
       flushThinking();
       unsubscribe();

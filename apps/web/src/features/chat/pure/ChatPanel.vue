@@ -30,6 +30,7 @@ import { useModelsStore } from '../../../stores/models'
 import { useViewportStore } from '../../../stores/viewport'
 import { useBottomFollow } from '../../../shared/scrollFollow'
 import { isUsableTextModel } from '../../../shared/utils/modelOptions'
+import { clampToOptions, getSelectableThinkingLevels } from '../../../shared/utils/thinkingLevels'
 import { assembleComposerMessage, buildKnowledgeDocTags } from '../../../shared/utils/promptBlock'
 import { reconnectChatStream } from '../../../shared/chat/useChatStream'
 import ListEmptyState from '../../../shared/components/ListEmptyState.vue'
@@ -60,6 +61,7 @@ const text = ref('')
 const images = ref<ImageAttachment[]>([])
 const knowledgeDocs = ref<AttachedKnowledgeDocTag[]>([])
 const modelId = ref<number | null>(null)
+const thinkingLevel = ref('')
 const editingMessageId = ref<number | null>(null)
 const localNotice = ref('')
 
@@ -94,12 +96,49 @@ const usableModels = computed(() =>
         id: model.id,
         name: model.name || model.modelId,
         supportsImage: model.supportsImage,
+        reasoning: Boolean(model.reasoning),
+        defaultThinkingLevel: model.defaultThinkingLevel,
+        thinkingLevelMap: model.thinkingLevelMap,
       })),
   ),
 )
 const hasModels = computed(() => usableModels.value.length > 0)
 const selectedModel = computed(
   () => usableModels.value.find((model) => model.id === modelId.value) ?? null,
+)
+const activeThinkingLevels = computed(() => getSelectableThinkingLevels(selectedModel.value))
+
+watch(
+  [selectedModel, () => active.value?.id, () => active.value?.thinkingLevel, () => models.defaultThinkingLevel],
+  ([model, , sessionLevel, globalDefault]) => {
+    const opts = getSelectableThinkingLevels(model)
+    if (opts.length === 0) {
+      thinkingLevel.value = ''
+      return
+    }
+    const preferred =
+      (thinkingLevel.value && opts.includes(thinkingLevel.value as any) ? thinkingLevel.value : '') ||
+      sessionLevel ||
+      model?.defaultThinkingLevel ||
+      globalDefault
+    thinkingLevel.value = clampToOptions(opts, preferred)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => active.value?.id,
+  () => {
+    const model = selectedModel.value
+    const opts = getSelectableThinkingLevels(model)
+    if (opts.length === 0) {
+      thinkingLevel.value = ''
+      return
+    }
+    const preferred =
+      active.value?.thinkingLevel || model?.defaultThinkingLevel || models.defaultThinkingLevel
+    thinkingLevel.value = clampToOptions(opts, preferred)
+  },
 )
 const supportsImage = computed(() => selectedModel.value?.supportsImage === true)
 const modelAvailable = computed(() => modelId.value !== null && selectedModel.value !== null)
@@ -350,6 +389,12 @@ async function openConversation(chatId: number) {
 async function onModelChange(value: number) {
   localNotice.value = ''
   modelId.value = value
+  const nextModel = usableModels.value.find((m) => m.id === value) ?? null
+  const opts = getSelectableThinkingLevels(nextModel)
+  thinkingLevel.value =
+    opts.length > 0
+      ? clampToOptions(opts, nextModel?.defaultThinkingLevel || models.defaultThinkingLevel)
+      : ''
   const ok = await chats.setModel(value)
   if (!ok) {
     localNotice.value = chats.actionError || '模型切换失败，请重试。'
@@ -384,19 +429,28 @@ async function submit() {
     return
   }
 
+  const effectiveThinking =
+    activeThinkingLevels.value.length > 0 ? thinkingLevel.value || undefined : undefined
+
   if (activeID.value === null) {
     const targetGroupId =
       typeof selectedAssistantFilter.value === 'number' && selectedAssistantFilter.value > 0
         ? selectedAssistantFilter.value
         : undefined
-    const created = await chats.createAndSend(content, images.value, modelId.value, targetGroupId)
+    const created = await chats.createAndSend(
+      content,
+      images.value,
+      modelId.value,
+      targetGroupId,
+      effectiveThinking,
+    )
     if (!created) return
     resetComposerDraft()
     await router.push({ name: 'chat-detail', params: { chatId: created.id } })
     return
   }
 
-  const ok = await chats.sendMessage(content, images.value, modelId.value)
+  const ok = await chats.sendMessage(content, images.value, modelId.value, effectiveThinking)
   if (!ok) return
   resetComposerDraft()
   await nextTick()
@@ -748,6 +802,8 @@ onBeforeUnmount(() => {
           :text="text"
           :images="images"
           :model-id="modelId"
+          :thinking-level="thinkingLevel"
+          :thinking-levels="activeThinkingLevels"
           :running="running"
           :has-models="hasModels"
           :supports-image="supportsImage"
@@ -759,6 +815,7 @@ onBeforeUnmount(() => {
           @update:text="text = $event"
           @update:images="images = $event"
           @update:model-id="onModelChange"
+          @update:thinking-level="thinkingLevel = $event"
           @update:knowledge-docs="knowledgeDocs = $event"
           @send="submit"
           @stop="chats.stop()"

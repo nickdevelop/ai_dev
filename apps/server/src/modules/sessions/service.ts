@@ -63,6 +63,7 @@ export interface AgentSessionDto {
   worktreeId?: number;
   title?: string;
   model?: string;
+  thinkingLevel?: string;
   source?: string;
   permissionMode?: string;
   executionMode?: "build" | "plan";
@@ -152,6 +153,7 @@ export class CodingSessionService {
       worktreeId: row.worktreeId || undefined,
       title: row.title || undefined,
       model: row.model || undefined,
+      thinkingLevel: row.thinkingLevel || undefined,
       source: row.source || undefined,
       permissionMode: row.permissionMode || "default",
       executionMode: (row.executionMode as "build" | "plan") || "build",
@@ -229,6 +231,7 @@ export class CodingSessionService {
       title?: string;
       message?: string;
       model?: string;
+      thinkingLevel?: string;
       executionMode?: "build" | "plan";
     },
   ): { session: AgentSessionDto; messageError?: string } {
@@ -255,6 +258,7 @@ export class CodingSessionService {
         worktreeId: body.worktreeId ?? 0,
         title,
         model: body.model ?? "",
+        thinkingLevel: body.thinkingLevel?.trim() ?? "",
         source: "",
         permissionMode: cfg.permissionMode || "default",
         executionMode: body.executionMode || "build",
@@ -269,6 +273,7 @@ export class CodingSessionService {
       this.startTurn(projectId, id, {
         text: body.message.trim(),
         model: body.model,
+        thinkingLevel: body.thinkingLevel,
         executionMode: body.executionMode,
       });
     }
@@ -602,7 +607,12 @@ export class CodingSessionService {
   startTurn(
     projectId: number,
     sessionId: string,
-    body: { text: string; model?: string; executionMode?: "build" | "plan" },
+    body: {
+      text: string;
+      model?: string;
+      thinkingLevel?: string;
+      executionMode?: "build" | "plan";
+    },
   ): AgentSessionDto {
     const row = this.appDb.db
       .select()
@@ -619,12 +629,29 @@ export class CodingSessionService {
     }
 
     const now = new Date().toISOString();
-    const effectiveModel = body.model ?? row.model;
+    let effectiveModel = body.model ?? row.model;
+    let effectiveThinkingLevel =
+      body.thinkingLevel !== undefined ? body.thinkingLevel.trim() : row.thinkingLevel;
+
+    // Normalize legacy "model#variant" form when thinkingLevel is not separately passed.
+    if (
+      body.model !== undefined &&
+      body.thinkingLevel === undefined &&
+      body.model.includes("#")
+    ) {
+      const hashIdx = body.model.lastIndexOf("#");
+      if (hashIdx > 0) {
+        effectiveModel = body.model.slice(0, hashIdx);
+        effectiveThinkingLevel = body.model.slice(hashIdx + 1).trim();
+      }
+    }
+
     const effectiveExecMode = body.executionMode ?? (row.executionMode as "build" | "plan");
     const updatedRow = this.appDb.db
       .update(sessions)
       .set({
         model: effectiveModel,
+        thinkingLevel: effectiveThinkingLevel,
         executionMode: effectiveExecMode,
         status: "active",
         updatedAt: now,
@@ -653,7 +680,16 @@ export class CodingSessionService {
     const cwd = this.projectSvc.resolveWorkspaceDir(projectId, updatedRow.worktreeId || undefined);
 
     // Execute turn asynchronously
-    void this.executeTurnAsync(updatedRow, turnId, cwd, body.text, effectiveModel, historyBefore, abort.signal);
+    void this.executeTurnAsync(
+      updatedRow,
+      turnId,
+      cwd,
+      body.text,
+      effectiveModel,
+      effectiveThinkingLevel || undefined,
+      historyBefore,
+      abort.signal,
+    );
 
     return this.toDto(updatedRow);
   }
@@ -664,6 +700,7 @@ export class CodingSessionService {
     cwd: string,
     prompt: string,
     model: string,
+    thinkingLevel: string | undefined,
     historyBefore: PiHistoryMessage[],
     signal: AbortSignal,
   ): Promise<void> {
@@ -674,6 +711,10 @@ export class CodingSessionService {
         const override = this.acpCommandOverride?.(sessionRow.backend);
         const boundNativeId = this.resolveBoundNativeSessionId(sessionRow);
         const idleTimeoutMs = Math.max(1, Number(cfg.idleTimeoutMinutes) || 10) * 60_000;
+        const acpModel =
+          model && thinkingLevel && !model.includes("#")
+            ? `${model}#${thinkingLevel}`
+            : model || undefined;
         await this.acpHosts.runTurn({
           sessionId: sessionRow.id,
           nativeSessionId: boundNativeId,
@@ -681,7 +722,7 @@ export class CodingSessionService {
           cwd,
           prompt,
           mcpServers: this.mcp?.getAcpMcpServers(`http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`),
-          model: model || undefined,
+          model: acpModel,
           permissionMode: cfg.permissionMode || sessionRow.permissionMode,
           customPath: cfg.path || undefined,
           commandOverride: override,
@@ -761,6 +802,7 @@ export class CodingSessionService {
           cwd,
           prompt,
           modelSelector: model || undefined,
+          thinkingLevel,
           history: historyBefore,
           signal,
           interactions: this.interactions,

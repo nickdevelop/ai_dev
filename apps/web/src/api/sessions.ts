@@ -38,6 +38,7 @@ export interface AgentSession {
   worktreeId?: number
   title?: string
   model?: string
+  thinkingLevel?: string
   source?: string
   botChannelId?: number
   permissionMode?: string
@@ -87,6 +88,7 @@ export interface CreateSessionBody {
   title?: string
   message?: string
   model?: string
+  thinkingLevel?: string
   executionMode?: ExecutionMode
   images?: ImageAttachment[]
   draftId?: string
@@ -117,6 +119,7 @@ export interface CreateSessionResult {
 export interface SendMessageBody {
   text: string
   model?: string
+  thinkingLevel?: string
   executionMode?: ExecutionMode
   images?: ImageAttachment[]
 }

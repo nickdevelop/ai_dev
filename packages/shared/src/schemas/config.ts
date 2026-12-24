@@ -14,12 +14,79 @@ export type SystemSettings = z.infer<typeof SystemSettingsSchema>;
 export const ProviderTypeSchema = z.enum(["openai", "anthropic", "google", "openai-compatible"]);
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
 
+export const MODEL_THINKING_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+export const ModelThinkingLevelSchema = z.enum(MODEL_THINKING_LEVELS);
+export type ModelThinkingLevel = z.infer<typeof ModelThinkingLevelSchema>;
+
+export const THINKING_FORMATS = [
+  "openai",
+  "deepseek",
+  "qwen",
+  "qwen-chat-template",
+  "zai",
+  "openrouter",
+  "together",
+  "baseten",
+  "chat-template",
+  "string-thinking",
+  "ant-ling",
+] as const;
+
+export const ThinkingFormatSchema = z.enum(THINKING_FORMATS);
+export type ThinkingFormat = z.infer<typeof ThinkingFormatSchema>;
+
+export const MODEL_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
+
+export const ModelApiSchema = z.enum(MODEL_APIS);
+export type ModelApi = z.infer<typeof ModelApiSchema>;
+
+export const ThinkingLevelMapSchema = z.object({
+  off: z.string().nullable().optional(),
+  minimal: z.string().nullable().optional(),
+  low: z.string().nullable().optional(),
+  medium: z.string().nullable().optional(),
+  high: z.string().nullable().optional(),
+  xhigh: z.string().nullable().optional(),
+  max: z.string().nullable().optional(),
+});
+export type ThinkingLevelMap = z.infer<typeof ThinkingLevelMapSchema>;
+
+export const ModelCompatSchema = z.object({
+  thinkingFormat: ThinkingFormatSchema.optional(),
+  supportsReasoningEffort: z.boolean().optional(),
+  maxTokensField: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
+});
+export type ModelCompat = z.infer<typeof ModelCompatSchema>;
+
+export const ModelDefaultsSchema = z.object({
+  defaultThinkingLevel: ModelThinkingLevelSchema.default("medium"),
+});
+export type ModelDefaults = z.infer<typeof ModelDefaultsSchema>;
+
 export const ModelEntrySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   contextWindow: z.number().int().positive().default(128000),
   maxTokens: z.number().int().positive().default(8192),
   reasoning: z.boolean().default(false),
+  defaultThinkingLevel: ModelThinkingLevelSchema.optional(),
+  api: ModelApiSchema.optional(),
+  thinkingLevelMap: ThinkingLevelMapSchema.optional(),
+  compat: ModelCompatSchema.optional(),
 });
 export type ModelEntry = z.infer<typeof ModelEntrySchema>;
 

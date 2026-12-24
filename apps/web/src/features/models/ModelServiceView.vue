@@ -8,7 +8,22 @@ import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Box, Delete, Edit, Plus, Search, VideoPlay } from '@element-plus/icons-vue'
 import { useModelsStore } from '../../stores/models'
-import type { ModelDto, ModelInput, ModelType, RemoteModel, ServiceDto } from '../../api/models'
+import {
+  MODEL_API_OPTIONS,
+  MODEL_THINKING_FORMAT_OPTIONS,
+  MODEL_THINKING_LEVEL_OPTIONS,
+  type ModelApi,
+  type ModelCompat,
+  type ModelDto,
+  type ModelInput,
+  type ModelThinkingLevel,
+  type ModelType,
+  type RemoteModel,
+  type ServiceDto,
+  type ThinkingFormat,
+  type ThinkingLevelMap,
+} from '../../api/models'
+import { formatThinkingLevelLabel, getSelectableThinkingLevels } from '../../shared/utils/thinkingLevels'
 import EntityFormDialog from '../../shared/components/EntityFormDialog.vue'
 import ListToolbar from '../../shared/components/ListToolbar.vue'
 import ListEmptyState from '../../shared/components/ListEmptyState.vue'
@@ -32,7 +47,14 @@ const emit = defineEmits<{
 const route = useRoute()
 const router = useRouter()
 const models = useModelsStore()
-const { services, loading: modelsLoading, error: modelsError } = storeToRefs(models)
+const { services, defaultThinkingLevel, loading: modelsLoading, error: modelsError } = storeToRefs(models)
+
+async function onGlobalThinkingDefaultChange(val: ModelThinkingLevel) {
+  const ok = await models.saveDefaults({ defaultThinkingLevel: val })
+  if (ok) {
+    ElMessage.success(`全局默认思考级别已设为「${formatThinkingLevelLabel(val)}」（pi-code 与 pi-chat 共用）`)
+  }
+}
 
 watch(modelsError, (message) => {
   if (message) ElMessage.error(message)
@@ -289,11 +311,90 @@ const modelForm = reactive<ModelInput & { modelId: string }>({
   supportsText: true,
   supportsImage: false,
   supportsTools: false,
+  reasoning: false,
+  defaultThinkingLevel: '',
+  api: '',
   contextTokens: 0,
   outputTokens: 0,
   dimensions: 0,
   enabled: true,
 })
+
+const advancedOpen = ref<string[]>([])
+const compatThinkingFormat = ref<'' | ThinkingFormat>('')
+const compatReasoningEffort = ref<'auto' | 'true' | 'false'>('auto')
+const compatMaxTokensField = ref<'' | 'max_tokens' | 'max_completion_tokens'>('')
+const enableXhigh = ref(false)
+const enableMax = ref(false)
+const thinkingLevelMapJson = ref('')
+
+const selectableDefaultLevels = computed(() => {
+  const previewMap: ThinkingLevelMap = {}
+  if (enableXhigh.value) previewMap.xhigh = 'xhigh'
+  if (enableMax.value) previewMap.max = 'max'
+  try {
+    const parsed = thinkingLevelMapJson.value.trim() ? JSON.parse(thinkingLevelMapJson.value) : {}
+    if (parsed && typeof parsed === 'object') Object.assign(previewMap, parsed)
+  } catch {
+    // ignore draft syntax errors
+  }
+  return getSelectableThinkingLevels({
+    reasoning: Boolean(modelForm.reasoning),
+    thinkingLevelMap: previewMap,
+  })
+})
+
+function resetAdvancedFields(model?: ModelDto) {
+  advancedOpen.value = []
+  compatThinkingFormat.value = model?.compat?.thinkingFormat ?? ''
+  compatReasoningEffort.value =
+    model?.compat?.supportsReasoningEffort === true
+      ? 'true'
+      : model?.compat?.supportsReasoningEffort === false
+        ? 'false'
+        : 'auto'
+  compatMaxTokensField.value = model?.compat?.maxTokensField ?? ''
+  const map = model?.thinkingLevelMap ?? {}
+  enableXhigh.value = map.xhigh !== undefined && map.xhigh !== null
+  enableMax.value = map.max !== undefined && map.max !== null
+  thinkingLevelMapJson.value = Object.keys(map).length > 0 ? JSON.stringify(map, null, 2) : ''
+}
+
+function buildAdvancedPayload(): { thinkingLevelMap: ThinkingLevelMap; compat: ModelCompat } | null {
+  let map: ThinkingLevelMap = {}
+  const rawJson = thinkingLevelMapJson.value.trim()
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        ElMessage.error('thinkingLevelMap 必须是 JSON 对象')
+        return null
+      }
+      map = { ...parsed }
+    } catch {
+      ElMessage.error('thinkingLevelMap JSON 格式有误')
+      return null
+    }
+  }
+  if (enableXhigh.value) {
+    if (map.xhigh === undefined || map.xhigh === null) map.xhigh = 'xhigh'
+  } else {
+    delete map.xhigh
+  }
+  if (enableMax.value) {
+    if (map.max === undefined || map.max === null) map.max = 'max'
+  } else {
+    delete map.max
+  }
+
+  const compat: ModelCompat = {}
+  if (compatThinkingFormat.value) compat.thinkingFormat = compatThinkingFormat.value
+  if (compatReasoningEffort.value === 'true') compat.supportsReasoningEffort = true
+  else if (compatReasoningEffort.value === 'false') compat.supportsReasoningEffort = false
+  if (compatMaxTokensField.value) compat.maxTokensField = compatMaxTokensField.value
+
+  return { thinkingLevelMap: map, compat }
+}
 
 const MODEL_TYPE_OPTIONS: Array<{ label: string; value: ModelType }> = [
   { label: 'LLM 对话模型', value: 'llm' },
@@ -334,11 +435,15 @@ function openModelCreate(service: ServiceDto) {
     supportsText: defaultType === 'llm',
     supportsImage: false,
     supportsTools: false,
+    reasoning: false,
+    defaultThinkingLevel: '',
+    api: '',
     contextTokens: 0,
     outputTokens: 0,
     dimensions: 0,
     enabled: true,
   })
+  resetAdvancedFields()
   modelVisible.value = true
 }
 
@@ -353,11 +458,15 @@ function openModelEdit(model: ModelDto) {
     supportsText: model.supportsText,
     supportsImage: model.supportsImage,
     supportsTools: model.supportsTools,
+    reasoning: Boolean(model.reasoning),
+    defaultThinkingLevel: model.defaultThinkingLevel ?? '',
+    api: model.api ?? '',
     contextTokens: model.contextTokens,
     outputTokens: model.outputTokens,
     dimensions: model.dimensions ?? 0,
     enabled: model.enabled,
   })
+  resetAdvancedFields(model)
   modelVisible.value = true
 }
 
@@ -368,6 +477,15 @@ async function submitModel() {
   if (!valid) return
 
   const isEmbedding = modelForm.modelType === 'embedding'
+  let thinkingLevelMap: ThinkingLevelMap = {}
+  let compat: ModelCompat = {}
+  if (!isEmbedding) {
+    const advanced = buildAdvancedPayload()
+    if (!advanced) return
+    thinkingLevelMap = advanced.thinkingLevelMap
+    compat = advanced.compat
+  }
+
   const payload: ModelInput = {
     modelId: modelForm.modelId,
     name: modelForm.name,
@@ -375,6 +493,11 @@ async function submitModel() {
     supportsText: isEmbedding ? false : modelForm.supportsText,
     supportsImage: isEmbedding ? false : modelForm.supportsImage,
     supportsTools: isEmbedding ? false : modelForm.supportsTools,
+    reasoning: isEmbedding ? false : Boolean(modelForm.reasoning),
+    defaultThinkingLevel: isEmbedding || !modelForm.reasoning ? '' : (modelForm.defaultThinkingLevel || ''),
+    api: isEmbedding ? '' : ((modelForm.api || '') as ModelApi | ''),
+    thinkingLevelMap: isEmbedding ? {} : thinkingLevelMap,
+    compat: isEmbedding ? {} : compat,
     contextTokens: modelForm.contextTokens ?? 0,
     outputTokens: isEmbedding ? 0 : (modelForm.outputTokens ?? 0),
     dimensions: isEmbedding ? (modelForm.dimensions ?? 0) : 0,
@@ -410,6 +533,11 @@ async function toggleModelEnabled(model: ModelDto, nextEnabled: boolean) {
     supportsText: model.supportsText,
     supportsImage: model.supportsImage,
     supportsTools: model.supportsTools,
+    reasoning: Boolean(model.reasoning),
+    defaultThinkingLevel: model.defaultThinkingLevel ?? '',
+    api: model.api ?? '',
+    thinkingLevelMap: model.thinkingLevelMap ?? {},
+    compat: model.compat ?? {},
     contextTokens: model.contextTokens,
     outputTokens: model.outputTokens,
     dimensions: model.dimensions ?? 0,
@@ -621,6 +749,21 @@ const emptyHint = computed(() => {
 
                 <template #filters>
                   <el-select
+                    :model-value="defaultThinkingLevel"
+                    class="list-page-filter"
+                    style="width: 170px"
+                    data-test="global-default-thinking-select"
+                    aria-label="全局默认思考级别（pi-code 与 pi-chat 共用）"
+                    @update:model-value="(val: ModelThinkingLevel) => onGlobalThinkingDefaultChange(val)"
+                  >
+                    <el-option
+                      v-for="opt in MODEL_THINKING_LEVEL_OPTIONS"
+                      :key="opt.value"
+                      :label="`默认思考: ${formatThinkingLevelLabel(opt.value)}`"
+                      :value="opt.value"
+                    />
+                  </el-select>
+                  <el-select
                     v-model="typeFilter"
                     class="list-page-filter"
                     data-test="model-type-filter"
@@ -749,7 +892,16 @@ const emptyHint = computed(() => {
                     >
                       工具
                     </el-tag>
-                    <span v-if="!row.supportsText && !row.supportsImage && !row.supportsTools" class="text-platform-text-muted">
+                    <el-tag
+                      v-if="row.reasoning"
+                      type="warning"
+                      class="entity-chip"
+                      disable-transitions
+                      :data-test="`tag-model-reasoning-${row.id}`"
+                    >
+                      思考{{ row.defaultThinkingLevel ? ` · ${formatThinkingLevelLabel(row.defaultThinkingLevel)}` : '' }}
+                    </el-tag>
+                    <span v-if="!row.supportsText && !row.supportsImage && !row.supportsTools && !row.reasoning" class="text-platform-text-muted">
                       未标注
                     </span>
                   </div>
@@ -933,6 +1085,98 @@ const emptyHint = computed(() => {
               </el-checkbox>
             </el-checkbox-group>
           </el-form-item>
+
+          <div v-if="modelForm.modelType === 'llm'" class="entity-grid-2">
+            <el-form-item label="支持思考（reasoning）">
+              <div class="entity-switch-row w-full">
+                <div class="min-w-0">
+                  <div class="entity-switch-title">开启思考能力</div>
+                  <p class="entity-switch-desc">关闭时隐藏会话思考级别控件（对齐 pi-coding-agent 默认行为）。</p>
+                </div>
+                <el-switch v-model="modelForm.reasoning" data-test="switch-model-reasoning" />
+              </div>
+            </el-form-item>
+            <el-form-item label="默认思考级别">
+              <el-select
+                v-model="modelForm.defaultThinkingLevel"
+                :disabled="!modelForm.reasoning"
+                class="w-full"
+                clearable
+                :placeholder="`跟随全局（当前: ${formatThinkingLevelLabel(defaultThinkingLevel)}）`"
+                data-test="select-model-default-thinking"
+              >
+                <el-option
+                  v-for="lvl in selectableDefaultLevels"
+                  :key="lvl"
+                  :label="`${formatThinkingLevelLabel(lvl)} (${lvl})`"
+                  :value="lvl"
+                />
+              </el-select>
+            </el-form-item>
+          </div>
+
+          <el-collapse v-if="modelForm.modelType === 'llm'" v-model="advancedOpen" class="mb-3">
+            <el-collapse-item title="高级 / 兼容选项（协议与 OpenAI 兼容参数）" name="advanced">
+              <div class="entity-grid-2">
+                <el-form-item label="协议类型（api）">
+                  <el-select v-model="modelForm.api" class="w-full" data-test="select-model-api">
+                    <el-option
+                      v-for="opt in MODEL_API_OPTIONS"
+                      :key="opt.value || 'auto'"
+                      :label="opt.label"
+                      :value="opt.value"
+                    />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="思考参数格式（compat.thinkingFormat）">
+                  <el-select
+                    v-model="compatThinkingFormat"
+                    class="w-full"
+                    data-test="select-model-thinking-format"
+                  >
+                    <el-option
+                      v-for="opt in MODEL_THINKING_FORMAT_OPTIONS"
+                      :key="opt.value || 'auto'"
+                      :label="opt.label"
+                      :value="opt.value"
+                    />
+                  </el-select>
+                </el-form-item>
+              </div>
+              <div class="entity-grid-2">
+                <el-form-item label="supportsReasoningEffort">
+                  <el-select v-model="compatReasoningEffort" class="w-full">
+                    <el-option label="自动探测 (auto)" value="auto" />
+                    <el-option label="支持 (true)" value="true" />
+                    <el-option label="不支持 (false)" value="false" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="maxTokensField">
+                  <el-select v-model="compatMaxTokensField" class="w-full">
+                    <el-option label="自动探测 (auto)" value="" />
+                    <el-option label="max_tokens" value="max_tokens" />
+                    <el-option label="max_completion_tokens" value="max_completion_tokens" />
+                  </el-select>
+                </el-form-item>
+              </div>
+              <el-form-item label="扩展思考级别（thinkingLevelMap 快捷开关）">
+                <div class="flex items-center gap-4">
+                  <el-checkbox v-model="enableXhigh" :disabled="!modelForm.reasoning">启用 xhigh</el-checkbox>
+                  <el-checkbox v-model="enableMax" :disabled="!modelForm.reasoning">启用 max</el-checkbox>
+                </div>
+              </el-form-item>
+              <el-form-item label="thinkingLevelMap（可选 JSON，支持 null 禁用档位或映射厂商值）">
+                <el-input
+                  v-model="thinkingLevelMapJson"
+                  type="textarea"
+                  :rows="3"
+                  class="entity-mono-input"
+                  placeholder='{"minimal": null, "high": "high"}'
+                  data-test="input-model-thinking-level-map"
+                />
+              </el-form-item>
+            </el-collapse-item>
+          </el-collapse>
 
           <div v-if="modelForm.modelType === 'llm'" class="entity-grid-2">
             <el-form-item label="上下文 Token 限制">

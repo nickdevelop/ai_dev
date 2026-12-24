@@ -52,6 +52,7 @@ export interface Chat {
   title: string
   modelId: number
   modelName: string
+  thinkingLevel?: string
   source?: string
   botChannelId?: number
   running: boolean
@@ -69,6 +70,7 @@ export interface ChatMessage {
   status: ChatMessageStatus
   modelId?: number
   modelName?: string
+  thinkingLevel?: string
   usage?: MessageUsage
   errorCode?: string
   error?: string
@@ -91,12 +93,14 @@ export interface ChatSnapshot {
 export interface ChatCreateInput {
   groupId?: number
   modelId: number
+  thinkingLevel?: string
   text: string
   images?: ImageAttachment[]
 }
 
 export interface ChatSendInput {
   modelId?: number
+  thinkingLevel?: string
   text: string
   images?: ImageAttachment[]
 }
@@ -110,6 +114,7 @@ export interface ChatUpdateInput {
   groupId?: number
   title?: string
   modelId?: number
+  thinkingLevel?: string
 }
 
 export interface ChatDelta {

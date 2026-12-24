@@ -13,6 +13,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [id: string]
   picked: [id: string]
+  'selected-model': [model: ModelInfo | null]
+  'models-loaded': [models: ModelInfo[]]
   status: [ok: boolean]
   failed: [failed: boolean]
   'intersection-empty': [empty: boolean]
@@ -28,6 +30,8 @@ const emit = defineEmits<{
     :prewarm-loading="props.prewarmLoading"
     @update:model-value="(id: string) => emit('update:modelValue', id)"
     @picked="(id: string) => emit('picked', id)"
+    @selected-model="(m: ModelInfo | null) => emit('selected-model', m)"
+    @models-loaded="(list: ModelInfo[]) => emit('models-loaded', list)"
     @status="(ok: boolean) => emit('status', ok)"
     @failed="(failed: boolean) => emit('failed', failed)"
     @intersection-empty="(empty: boolean) => emit('intersection-empty', empty)"

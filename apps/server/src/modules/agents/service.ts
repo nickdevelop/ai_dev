@@ -8,6 +8,10 @@ import {
   type AcpBackendId,
 } from "../../engines/acp/adapters.ts";
 import { probeAcpModels, type AcpModelInfo } from "../../engines/acp/models.ts";
+import {
+  buildPiModelFromSpec,
+  getSelectableThinkingLevels,
+} from "../../engines/pi/model-config.ts";
 import type { ModelConfigService } from "../models/service.ts";
 
 export interface Capabilities {
@@ -64,6 +68,9 @@ export interface ModelInfo {
   name: string;
   provider: string;
   variants?: string[];
+  reasoning?: boolean;
+  thinkingLevels?: string[];
+  defaultThinkingLevel?: string;
   contextLimit?: number;
   supportsImages?: boolean;
   enabled?: boolean;
@@ -341,10 +348,27 @@ export class AgentRegistryService {
       for (const s of svcs) {
         for (const m of s.models) {
           if (m.modelType !== "llm") continue;
+          const piModel = buildPiModelFromSpec({
+            id: m.modelId,
+            name: m.name,
+            provider: s.name,
+            baseUrl: s.baseUrl,
+            api: m.api,
+            reasoning: m.reasoning,
+            supportsImage: m.supportsImage,
+            contextTokens: m.contextTokens,
+            outputTokens: m.outputTokens,
+            thinkingLevelMap: m.thinkingLevelMap,
+            compat: m.compat,
+          });
+          const thinkingLevels = getSelectableThinkingLevels(piModel);
           out.push({
             id: `${s.name}/${m.modelId}`,
             name: m.name,
             provider: s.name,
+            reasoning: Boolean(m.reasoning),
+            ...(thinkingLevels.length > 0 ? { thinkingLevels, variants: thinkingLevels } : {}),
+            ...(m.defaultThinkingLevel ? { defaultThinkingLevel: m.defaultThinkingLevel } : {}),
             contextLimit: m.contextTokens,
             supportsImages: m.supportsImage,
             enabled: m.usable,

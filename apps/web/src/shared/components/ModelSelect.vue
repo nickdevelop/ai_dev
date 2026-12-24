@@ -28,6 +28,8 @@ const emit = defineEmits<{
   // picked fires only when the user chose from the list, so the parent can tell
   // a deliberate choice from the picker's own first-model fallback.
   picked: [id: string]
+  'selected-model': [model: ModelInfo | null]
+  'models-loaded': [models: ModelInfo[]]
   status: [ok: boolean]
   failed: [failed: boolean]
   'intersection-empty': [empty: boolean]
@@ -91,6 +93,7 @@ function applyModels(list: ModelInfo[]) {
   const enabledList = list.filter((model) => model.enabled !== false)
   const { list: effectiveList, intersectionEmpty } = intersectWithLiveModels(enabledList, props.liveModels)
   models.value = effectiveList
+  emit('models-loaded', effectiveList)
   emit('intersection-empty', intersectionEmpty)
   const current = props.modelValue
   const base = current.split('#')[0]
@@ -200,6 +203,8 @@ const selected = computed(() => {
   return models.value.find((model) => model.id === base || model.id === activeId.value) ?? null
 })
 
+watch(selected, (val) => emit('selected-model', val), { immediate: true })
+
 const selectedLabel = computed(() => {
   if (selected.value) return selected.value.name || selected.value.id
   if (props.modelValue !== '') return parsedSelection.value.baseId
@@ -207,7 +212,6 @@ const selectedLabel = computed(() => {
   return models.value.length === 0 ? '暂无模型' : '选择模型'
 })
 
-const activeVariant = computed(() => parsedSelection.value.variant)
 const showSearch = computed(() => models.value.length > SEARCH_THRESHOLD)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -268,9 +272,6 @@ function onKeydown(event: KeyboardEvent) {
         @click="toggle"
       >
         <span class="model-trigger-name">{{ selectedLabel }}</span>
-        <span v-if="activeVariant" class="model-variant-badge" :title="`当前变种: ${activeVariant}`">
-          {{ activeVariant }}
-        </span>
         <span class="model-trigger-caret composer-select-caret" aria-hidden="true">▾</span>
       </button>
 
@@ -289,30 +290,15 @@ function onKeydown(event: KeyboardEvent) {
             <button
               type="button"
               class="model-option composer-select-option"
-              :class="{ selected: model.id === parsedSelection.baseId && !activeVariant }"
+              :class="{ selected: model.id === parsedSelection.baseId }"
               role="option"
-              :aria-selected="model.id === parsedSelection.baseId && !activeVariant"
+              :aria-selected="model.id === parsedSelection.baseId"
               :data-model-id="model.id"
               @click="choose(model.id)"
             >
               <span class="model-option-name">{{ model.name || model.id }}</span>
               <span v-if="model.name" class="model-option-id">{{ model.id }}</span>
             </button>
-            <div v-if="model.variants && model.variants.length > 0" class="model-variants">
-              <span class="variants-title">变种:</span>
-              <button
-                v-for="v in model.variants"
-                :key="v"
-                type="button"
-                class="variant-btn"
-                :class="{ selected: model.id === parsedSelection.baseId && activeVariant === v }"
-                :data-variant="v"
-                :title="`选择 ${model.name || model.id} · ${v}`"
-                @click.stop="choose(`${model.id}#${v}`)"
-              >
-                {{ v }}
-              </button>
-            </div>
           </li>
         </ul>
         <p v-if="models.length === 0" class="model-empty">

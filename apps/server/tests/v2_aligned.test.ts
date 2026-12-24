@@ -8,6 +8,11 @@ import { createApp, type AppRuntime } from "../src/app.ts";
 import { ACP_ADAPTERS } from "../src/engines/acp/adapters.ts";
 import { probeAcpModels } from "../src/engines/acp/models.ts";
 import { PiEngine } from "../src/engines/pi/engine.ts";
+import {
+  buildPiModelFromSpec,
+  getSelectableThinkingLevels,
+  resolveEffectiveThinkingLevel,
+} from "../src/engines/pi/model-config.ts";
 
 function makeMockStreamFn(replyText: string): StreamFn {
   return () => {
@@ -1089,6 +1094,234 @@ rl.on("line", (line) => {
       expect(delRes.status).toBe(200);
     } finally {
       mockOrchServer.stop();
+    }
+  });
+
+  test("9. Native pi-coding model reasoning, thinkingLevelMap, compat, global default & streamSimple", async () => {
+    // 1. Global default thinking level starts at "medium" and can be updated
+    const defRes = await authedReq("/api/settings/model-defaults");
+    expect(defRes.status).toBe(200);
+    expect(((await defRes.json()) as { defaultThinkingLevel: string }).defaultThinkingLevel).toBe("medium");
+
+    const badPut = await authedReq("/api/settings/model-defaults", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultThinkingLevel: "turbo" }),
+    });
+    expect(badPut.status).toBe(400);
+
+    const putDef = await authedReq("/api/settings/model-defaults", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultThinkingLevel: "low" }),
+    });
+    expect(putDef.status).toBe(200);
+    expect(((await putDef.json()) as { defaultThinkingLevel: string }).defaultThinkingLevel).toBe("low");
+
+    // 2. Mock OpenAI-compatible SSE server capturing real streamSimple payloads
+    const captured: Array<Record<string, any>> = [];
+    const mockThinkServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const u = new URL(req.url);
+        if (!u.pathname.endsWith("/chat/completions")) {
+          return new Response("Not Found", { status: 404 });
+        }
+        const body = (await req.json()) as Record<string, any>;
+        captured.push(body);
+        const sse = [
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "think step" } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "THINK_TEST_OK" } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+          "data: [DONE]\n\n",
+        ].join("");
+        return new Response(sse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      },
+    });
+
+    try {
+      const svcRes = await authedReq("/api/model-services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "CustomRelay",
+          baseUrl: `http://127.0.0.1:${mockThinkServer.port}/v1`,
+          apiKey: "sk-relay-test",
+          enabled: true,
+        }),
+      });
+      expect(svcRes.status).toBe(201);
+      const svc = (await svcRes.json()) as { id: number };
+
+      // Model A: reasoning=false (default)
+      const mOffRes = await authedReq(`/api/model-services/${svc.id}/models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          modelId: "plain-chat",
+          name: "Plain Chat",
+          modelType: "llm",
+          supportsText: true,
+          supportsTools: true,
+          reasoning: false,
+          enabled: true,
+        }),
+      });
+      expect(mOffRes.status).toBe(201);
+      const mOff = (await mOffRes.json()) as { id: number; reasoning: boolean };
+      expect(mOff.reasoning).toBe(false);
+
+      // Model B: reasoning=true with DeepSeek compat & thinkingLevelMap
+      const mOnRes = await authedReq(`/api/model-services/${svc.id}/models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          modelId: "deepseek-r1-relay",
+          name: "DeepSeek R1 Relay",
+          modelType: "llm",
+          supportsText: true,
+          supportsTools: true,
+          reasoning: true,
+          defaultThinkingLevel: "high",
+          api: "openai-completions",
+          thinkingLevelMap: { minimal: null, xhigh: "xhigh" },
+          compat: { thinkingFormat: "deepseek", supportsReasoningEffort: true },
+          enabled: true,
+        }),
+      });
+      expect(mOnRes.status).toBe(201);
+      const mOn = (await mOnRes.json()) as {
+        id: number;
+        reasoning: boolean;
+        defaultThinkingLevel?: string;
+        compat?: { thinkingFormat?: string };
+      };
+      expect(mOn.reasoning).toBe(true);
+      expect(mOn.defaultThinkingLevel).toBe("high");
+      expect(mOn.compat?.thinkingFormat).toBe("deepseek");
+
+      // 3. Verify GET /api/agent-backends/builtin/models exposes exact selectable levels
+      const backendModelsRes = await authedReq("/api/agent-backends/builtin/models");
+      expect(backendModelsRes.status).toBe(200);
+      const backendModels = ((await backendModelsRes.json()) as {
+        models: Array<{
+          id: string;
+          reasoning?: boolean;
+          thinkingLevels?: string[];
+          variants?: string[];
+          defaultThinkingLevel?: string;
+        }>;
+      }).models;
+
+      const plainEntry = backendModels.find((m) => m.id === "CustomRelay/plain-chat");
+      expect(plainEntry?.reasoning).toBe(false);
+      expect(plainEntry?.thinkingLevels).toBeUndefined();
+      expect(plainEntry?.variants).toBeUndefined();
+
+      const thinkEntry = backendModels.find((m) => m.id === "CustomRelay/deepseek-r1-relay");
+      expect(thinkEntry?.reasoning).toBe(true);
+      expect(thinkEntry?.thinkingLevels).toEqual(["off", "low", "medium", "high", "xhigh"]);
+      expect(thinkEntry?.variants).toEqual(["off", "low", "medium", "high", "xhigh"]);
+      expect(thinkEntry?.defaultThinkingLevel).toBe("high");
+
+      // 4. Verify 4-layer priority & clamping helper
+      const piModel = buildPiModelFromSpec({
+        id: "deepseek-r1-relay",
+        name: "DeepSeek R1 Relay",
+        provider: "CustomRelay",
+        baseUrl: `http://127.0.0.1:${mockThinkServer.port}/v1`,
+        api: "openai-completions",
+        reasoning: true,
+        thinkingLevelMap: { minimal: null, xhigh: "xhigh" },
+        compat: { thinkingFormat: "deepseek", supportsReasoningEffort: true },
+      });
+      expect(getSelectableThinkingLevels(piModel)).toEqual(["off", "low", "medium", "high", "xhigh"]);
+      expect(
+        resolveEffectiveThinkingLevel({
+          model: piModel,
+          explicitLevel: "max",
+          sessionEntryLevel: "low",
+          modelDefaultLevel: "medium",
+          globalDefaultLevel: "off",
+        }),
+      ).toBe("xhigh");
+      expect(
+        resolveEffectiveThinkingLevel({
+          model: piModel,
+          sessionEntryLevel: "low",
+          modelDefaultLevel: "high",
+          globalDefaultLevel: "medium",
+        }),
+      ).toBe("low");
+      expect(
+        resolveEffectiveThinkingLevel({
+          model: piModel,
+          modelDefaultLevel: "high",
+          globalDefaultLevel: "low",
+        }),
+      ).toBe("high");
+      expect(
+        resolveEffectiveThinkingLevel({
+          model: piModel,
+          globalDefaultLevel: "low",
+        }),
+      ).toBe("low");
+
+      // 5. Verify resolveModel strips "#variant" instead of silently falling back
+      const resolvedWithHash = runtime.models.resolveModel("CustomRelay/deepseek-r1-relay#xhigh");
+      expect(resolvedWithHash?.modelId).toBe("deepseek-r1-relay");
+      expect(resolvedWithHash?.reasoning).toBe(true);
+
+      // 6. Verify real streamSimple path on pi-chat forwards DeepSeek thinkingFormat
+      const engine = new PiEngine({
+        dataDir: join(tmpDir, "data"),
+        appDb: runtime.appDb,
+        modelConfig: runtime.models,
+        blobs: runtime.appDb.blobs,
+      });
+
+      const chatResOn = await engine.runTurn({
+        mode: "pi-chat",
+        sessionId: "think_chat_on",
+        prompt: "hi",
+        modelSelector: mOn.id,
+        thinkingLevel: "high",
+        history: [],
+        signal: new AbortController().signal,
+        onEvent: () => {},
+      });
+      expect(chatResOn.text).toContain("THINK_TEST_OK");
+      expect(chatResOn.thinkingLevel).toBe("high");
+      expect(captured[0]?.thinking).toEqual({ type: "enabled" });
+      expect(captured[0]?.reasoning_effort).toBe("high");
+
+      const chatResOff = await engine.runTurn({
+        mode: "pi-chat",
+        sessionId: "think_chat_off",
+        prompt: "hi",
+        modelSelector: mOff.id,
+        thinkingLevel: "high",
+        history: [],
+        signal: new AbortController().signal,
+        onEvent: () => {},
+      });
+      expect(chatResOff.text).toContain("THINK_TEST_OK");
+      expect(chatResOff.thinkingLevel).toBeUndefined();
+      expect(captured[1]?.thinking).toBeUndefined();
+      expect(captured[1]?.reasoning_effort).toBeUndefined();
+
+      // Restore default back to "medium"
+      await authedReq("/api/settings/model-defaults", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultThinkingLevel: "medium" }),
+      });
+    } finally {
+      mockThinkServer.stop();
     }
   });
 });

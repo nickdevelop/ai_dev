@@ -56,6 +56,7 @@ export interface ChatDto {
   title: string;
   modelId: number;
   modelName: string;
+  thinkingLevel?: string;
   source?: string;
   running: boolean;
   createdAt: string;
@@ -72,6 +73,7 @@ export interface ChatMessageDto {
   status: "pending" | "complete" | "failed" | "cancelled";
   modelId?: number;
   modelName?: string;
+  thinkingLevel?: string;
   usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   errorCode?: string;
   error?: string;
@@ -131,6 +133,7 @@ export class PureChatService {
       title: r.title,
       modelId: r.modelId,
       modelName: r.modelName,
+      thinkingLevel: r.thinkingLevel || undefined,
       source: r.source || undefined,
       running: this.runningChats.has(r.id),
       createdAt: r.createdAt,
@@ -164,6 +167,7 @@ export class PureChatService {
       status: r.status as ChatMessageDto["status"],
       modelId: r.modelId ?? undefined,
       modelName: r.modelName || undefined,
+      thinkingLevel: r.thinkingLevel || undefined,
       usage,
       errorCode: r.errorCode || undefined,
       error: r.error || undefined,
@@ -465,11 +469,19 @@ export class PureChatService {
     };
   }
 
-  createChat(input: { groupId?: number; modelId: number; title?: string; text?: string; images?: unknown[] }): ChatDto {
+  createChat(input: {
+    groupId?: number;
+    modelId: number;
+    thinkingLevel?: string;
+    title?: string;
+    text?: string;
+    images?: unknown[];
+  }): ChatDto {
     const now = new Date().toISOString();
     const resolved = this.modelConfig.resolveModel(input.modelId);
     const trimmedText = (input.text ?? "").trim();
     const title = input.title?.trim() || trimmedText.slice(0, 48) || "新对话";
+    const thinkingLevel = input.thinkingLevel?.trim() ?? "";
     const row = this.appDb.db
       .insert(chats)
       .values({
@@ -477,6 +489,7 @@ export class PureChatService {
         title,
         modelId: resolved?.numericId ?? input.modelId ?? 0,
         modelName: resolved?.modelName ?? "",
+        thinkingLevel,
         source: "",
         createdAt: now,
         updatedAt: now,
@@ -487,6 +500,7 @@ export class PureChatService {
     if (trimmedText || (input.images && input.images.length > 0)) {
       this.sendMessage(row.id, {
         modelId: row.modelId,
+        thinkingLevel: thinkingLevel || undefined,
         text: input.text ?? "",
         images: input.images,
       });
@@ -495,7 +509,10 @@ export class PureChatService {
     return this.getChat(row.id) ?? this.toChatDto(row);
   }
 
-  updateChat(id: number, input: { groupId?: number; title?: string; modelId?: number }): ChatDto | null {
+  updateChat(
+    id: number,
+    input: { groupId?: number; title?: string; modelId?: number; thinkingLevel?: string },
+  ): ChatDto | null {
     const existing = this.appDb.db.select().from(chats).where(eq(chats.id, id)).get();
     if (!existing) return null;
     const resolved = input.modelId ? this.modelConfig.resolveModel(input.modelId) : null;
@@ -506,6 +523,8 @@ export class PureChatService {
         title: input.title !== undefined ? input.title.trim() : existing.title,
         modelId: input.modelId !== undefined ? input.modelId : existing.modelId,
         modelName: resolved ? resolved.modelName : existing.modelName,
+        thinkingLevel:
+          input.thinkingLevel !== undefined ? input.thinkingLevel.trim() : existing.thinkingLevel,
         updatedAt: new Date().toISOString(),
       })
       .where(eq(chats.id, id))
@@ -536,7 +555,7 @@ export class PureChatService {
 
   sendMessage(
     chatId: number,
-    input: { modelId?: number; text: string; images?: unknown[] },
+    input: { modelId?: number; thinkingLevel?: string; text: string; images?: unknown[] },
   ): ChatDto | null {
     const chatRow = this.appDb.db.select().from(chats).where(eq(chats.id, chatId)).get();
     if (!chatRow) return null;
@@ -544,6 +563,8 @@ export class PureChatService {
     this.stopChat(chatId);
 
     const effectiveModelId = input.modelId || chatRow.modelId;
+    const effectiveThinkingLevel =
+      input.thinkingLevel !== undefined ? input.thinkingLevel.trim() : chatRow.thinkingLevel;
     const resolved = this.modelConfig.resolveModel(effectiveModelId);
     const now = new Date().toISOString();
 
@@ -582,6 +603,7 @@ export class PureChatService {
         status: "pending",
         modelId: resolved?.numericId ?? effectiveModelId,
         modelName: resolved?.modelName ?? chatRow.modelName,
+        thinkingLevel: effectiveThinkingLevel,
         createdAt: now,
         updatedAt: now,
       })
@@ -593,6 +615,7 @@ export class PureChatService {
       .set({
         modelId: resolved?.numericId ?? effectiveModelId,
         modelName: resolved?.modelName ?? chatRow.modelName,
+        thinkingLevel: effectiveThinkingLevel,
         updatedAt: now,
       })
       .where(eq(chats.id, chatId))
@@ -635,6 +658,7 @@ export class PureChatService {
       chatRow.groupId ?? null,
       assistantMsg.id,
       resolved?.numericId ?? effectiveModelId,
+      effectiveThinkingLevel || undefined,
       input.text,
       systemPrompt,
       history,
@@ -647,7 +671,7 @@ export class PureChatService {
 
   async sendMessageAndWait(
     chatId: number,
-    input: { modelId?: number; text: string; images?: unknown[] },
+    input: { modelId?: number; thinkingLevel?: string; text: string; images?: unknown[] },
   ): Promise<ChatMessageDto | null> {
     const started = this.sendMessage(chatId, input);
     if (!started) return null;
@@ -661,6 +685,7 @@ export class PureChatService {
     groupId: number | null,
     assistantMsgId: number,
     modelId: number,
+    thinkingLevel: string | undefined,
     prompt: string,
     systemPrompt: string,
     history: PiHistoryMessage[],
@@ -690,6 +715,7 @@ export class PureChatService {
         sessionId: `chat_${chatId}`,
         prompt,
         modelSelector: modelId || undefined,
+        thinkingLevel,
         systemPrompt: effectiveSystemPrompt || undefined,
         enableMcp,
         enabledMcpServers,
@@ -720,6 +746,7 @@ export class PureChatService {
         .set({
           text: res.text,
           reasoning: res.reasoning,
+          thinkingLevel: res.thinkingLevel ?? thinkingLevel ?? "",
           status: "complete",
           usageJson: res.usage ? JSON.stringify(res.usage) : "",
           updatedAt: now,

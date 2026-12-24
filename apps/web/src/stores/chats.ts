@@ -342,6 +342,7 @@ export const useChatsStore = defineStore('chats', {
       images: ImageAttachment[],
       modelId: number,
       groupId?: number,
+      thinkingLevel?: string,
     ): Promise<Chat | null> {
       this.sendError = ''
       this.actionError = ''
@@ -352,7 +353,13 @@ export const useChatsStore = defineStore('chats', {
             : this.selectedGroupId !== null
               ? this.selectedGroupId
               : undefined
-        const chat = await createChat({ modelId, text, images, groupId: targetGroupId })
+        const chat = await createChat({
+          modelId,
+          text,
+          images,
+          groupId: targetGroupId,
+          ...(thinkingLevel ? { thinkingLevel } : {}),
+        })
         this.chats = [chat, ...this.chats.filter((entry) => entry.id !== chat.id)]
         this.activeId = chat.id
         this.active = chat
@@ -367,13 +374,23 @@ export const useChatsStore = defineStore('chats', {
       }
     },
 
-    async sendMessage(text: string, images: ImageAttachment[], modelId?: number): Promise<boolean> {
+    async sendMessage(
+      text: string,
+      images: ImageAttachment[],
+      modelId?: number,
+      thinkingLevel?: string,
+    ): Promise<boolean> {
       const chatId = this.activeId
       if (chatId === null) return false
       this.sendError = ''
       this.actionError = ''
       try {
-        const chat = await sendChatMessage(chatId, { text, images, modelId })
+        const chat = await sendChatMessage(chatId, {
+          text,
+          images,
+          modelId,
+          ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+        })
         this.active = chat
         this.running = { ...this.running, [chatId]: true }
         this.touch(chat)

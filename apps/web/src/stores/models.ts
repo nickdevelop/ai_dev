@@ -7,12 +7,16 @@ import {
   deleteModel,
   deleteService,
   fetchModels,
+  getModelDefaults,
   listServices,
   testModel,
   updateModel,
+  updateModelDefaults,
   updateService,
+  type ModelDefaultsDto,
   type ModelInput,
   type ModelTestResult,
+  type ModelThinkingLevel,
   type ProbeInput,
   type RemoteModel,
   type ServiceDto,
@@ -24,6 +28,7 @@ import { describeApiError, UnauthorizedError } from '../api/client'
 export const useModelsStore = defineStore('models', {
   state: () => ({
     services: [] as ServiceDto[],
+    defaultThinkingLevel: 'medium' as ModelThinkingLevel,
     loading: false,
     error: '',
   }),
@@ -36,14 +41,44 @@ export const useModelsStore = defineStore('models', {
     async load() {
       this.loading = true
       try {
-        const { services } = await listServices()
+        const [{ services }, defaults] = await Promise.all([
+          listServices(),
+          getModelDefaults().catch(() => null),
+        ])
         this.services = services ?? []
+        if (defaults?.defaultThinkingLevel) {
+          this.defaultThinkingLevel = defaults.defaultThinkingLevel
+        }
         this.error = ''
       } catch (error) {
         if (error instanceof UnauthorizedError) return
         this.error = describeApiError(error)
       } finally {
         this.loading = false
+      }
+    },
+
+    async loadDefaults() {
+      try {
+        const defaults = await getModelDefaults()
+        if (defaults?.defaultThinkingLevel) {
+          this.defaultThinkingLevel = defaults.defaultThinkingLevel
+        }
+      } catch {
+        // Keep current fallback if endpoint is unavailable during boot
+      }
+    },
+
+    async saveDefaults(input: ModelDefaultsDto): Promise<boolean> {
+      try {
+        const saved = await updateModelDefaults(input)
+        this.defaultThinkingLevel = saved.defaultThinkingLevel
+        this.error = ''
+        return true
+      } catch (error) {
+        if (error instanceof UnauthorizedError) return false
+        this.error = describeApiError(error)
+        return false
       }
     },
 

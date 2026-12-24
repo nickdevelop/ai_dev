@@ -41,7 +41,11 @@ import CollabSessionChatView from '../groups/CollabSessionChatView.vue'
 import MessageView from './rendering/MessageView.vue'
 import CapabilityControls from './CapabilityControls.vue'
 import ModelSelect from './composer/ModelSelect.vue'
+import ThinkingLevelSelect from '../../shared/components/ThinkingLevelSelect.vue'
 import ExecutionModeSwitch from './composer/ExecutionModeSwitch.vue'
+import { useModelsStore } from '../../stores/models'
+import { clampToOptions } from '../../shared/utils/thinkingLevels'
+import type { ModelInfo } from '../../api/agents'
 import ContextUsageMeter from './composer/ContextUsageMeter.vue'
 import ComposerImageTray from './composer/ComposerImageTray.vue'
 import ChatComposerFrame from './composer/ChatComposerFrame.vue'
@@ -111,6 +115,87 @@ let currentSessionId = props.sessionId
 let isRestoringDraft = false
 
 const promptsStore = usePromptsStore()
+const modelsStore = useModelsStore()
+const activeModelInfo = ref<ModelInfo | null>(null)
+const selectedThinkingLevel = ref('')
+
+const availableThinkingOptions = computed<string[]>(() => {
+  const info = activeModelInfo.value
+  const backend = activeSession.value?.backend
+  if (!info || !backend) return []
+  if (backend === 'builtin') {
+    return info.reasoning ? (info.thinkingLevels ?? info.variants ?? []) : []
+  }
+  return info.variants ?? []
+})
+
+watch(
+  [
+    activeModelInfo,
+    () => activeSession.value?.id,
+    () => activeSession.value?.backend,
+    () => activeSession.value?.thinkingLevel,
+    () => modelsStore.defaultThinkingLevel,
+  ],
+  ([info, , backend, sessionThinking, globalDefault]) => {
+    const opts =
+      backend === 'builtin'
+        ? info?.reasoning
+          ? (info.thinkingLevels ?? info.variants ?? [])
+          : []
+        : (info?.variants ?? [])
+    if (opts.length === 0) {
+      selectedThinkingLevel.value = ''
+      return
+    }
+    const rawHash = selectedModel.value.includes('#')
+      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
+      : ''
+    const preferred =
+      (selectedThinkingLevel.value && opts.includes(selectedThinkingLevel.value)
+        ? selectedThinkingLevel.value
+        : '') ||
+      sessionThinking ||
+      rawHash ||
+      info?.defaultThinkingLevel ||
+      (backend === 'builtin' ? globalDefault : opts[0])
+    selectedThinkingLevel.value = clampToOptions(opts, preferred)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => activeSession.value?.id,
+  () => {
+    const info = activeModelInfo.value
+    const backend = activeSession.value?.backend
+    const opts =
+      backend === 'builtin'
+        ? info?.reasoning
+          ? (info.thinkingLevels ?? info.variants ?? [])
+          : []
+        : (info?.variants ?? [])
+    if (opts.length === 0) {
+      selectedThinkingLevel.value = ''
+      return
+    }
+    const rawHash = selectedModel.value.includes('#')
+      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
+      : ''
+    const preferred =
+      activeSession.value?.thinkingLevel ||
+      rawHash ||
+      info?.defaultThinkingLevel ||
+      (backend === 'builtin' ? modelsStore.defaultThinkingLevel : opts[0])
+    selectedThinkingLevel.value = clampToOptions(opts, preferred)
+  },
+)
+
+onMounted(() => {
+  if (!modelsStore.services.length) {
+    void modelsStore.loadDefaults()
+  }
+})
 const initialSessionDraft = draftsStore.getSessionDraft(props.sessionId)
 
 const viewingChildSessionId = ref<string | null>(null)
@@ -889,7 +974,16 @@ async function send() {
   if (!session || composerDisabled.value || (messageText.value.trim() === '' && !hasImages && !hasCards && !hasAttachments)) return
   sending.value = true
   sendError.value = ''
-  const model = modelSelection.value && selectedModel.value !== '' ? selectedModel.value : undefined
+  const rawModel = modelSelection.value && selectedModel.value !== '' ? selectedModel.value : undefined
+  const baseModel = rawModel && rawModel.includes('#') ? rawModel.slice(0, rawModel.lastIndexOf('#')) : rawModel
+  const effectiveThinking =
+    availableThinkingOptions.value.length > 0 && selectedThinkingLevel.value
+      ? selectedThinkingLevel.value
+      : undefined
+  const model =
+    baseModel && session.backend !== 'builtin' && effectiveThinking
+      ? `${baseModel}#${effectiveThinking}`
+      : baseModel
   let textToSend: string
   if (isSlashMode.value) {
     textToSend = messageText.value
@@ -923,6 +1017,7 @@ async function send() {
     model,
     attachedImages.value,
     execMode,
+    effectiveThinking,
   )
   // The text is kept on failure so the user can retry without retyping it.
   if (updated) {
@@ -1206,8 +1301,15 @@ async function removeSession() {
                   v-model="selectedModel"
                   :backend="activeSession.backend"
                   :model-selection="activeSession.capabilities?.modelSelection"
+                  @selected-model="activeModelInfo = $event"
                   @status="onModelStatus"
                   @picked="onModelPicked"
+                />
+                <ThinkingLevelSelect
+                  v-if="activeSession.capabilities?.modelSelection && availableThinkingOptions.length > 0"
+                  v-model="selectedThinkingLevel"
+                  :options="availableThinkingOptions"
+                  :disabled="isRunning"
                 />
                 <ExecutionModeSwitch
                   v-if="activeSession.capabilities?.planMode"

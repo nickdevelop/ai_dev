@@ -18,6 +18,9 @@ import { useWorktreesStore } from '../../../stores/worktrees'
 import { usePromptsStore } from '../../../stores/prompts'
 import { useDraftsStore } from '../../../stores/drafts'
 import { useGroupsStore } from '../../../stores/groups'
+import { useModelsStore } from '../../../stores/models'
+import { clampToOptions } from '../../../shared/utils/thinkingLevels'
+import ThinkingLevelSelect from '../../../shared/components/ThinkingLevelSelect.vue'
 import {
   assembleComposerMessage,
   buildKnowledgeDocTags,
@@ -83,6 +86,7 @@ const worktreesStore = useWorktreesStore()
 const promptsStore = usePromptsStore()
 const draftsStore = useDraftsStore()
 const groupsStore = useGroupsStore()
+const modelsStore = useModelsStore()
 const workspaceDock = useWorkspaceDockStore()
 const router = useRouter()
 const route = useRoute()
@@ -416,6 +420,51 @@ watch(
 const selectedBackend = ref<BackendId | ''>('')
 const messageText = ref(initialDraft.messageText ?? '')
 const selectedModel = ref('')
+const activeModelInfo = ref<ModelInfo | null>(null)
+const selectedThinkingLevel = ref('')
+
+const availableThinkingOptions = computed<string[]>(() => {
+  const info = activeModelInfo.value
+  if (!info) return []
+  if (selectedBackend.value === 'builtin') {
+    return info.reasoning ? (info.thinkingLevels ?? info.variants ?? []) : []
+  }
+  return info.variants ?? []
+})
+
+watch(
+  [activeModelInfo, () => selectedBackend.value, () => modelsStore.defaultThinkingLevel],
+  ([info, backend, globalDefault]) => {
+    const opts =
+      backend === 'builtin'
+        ? info?.reasoning
+          ? (info.thinkingLevels ?? info.variants ?? [])
+          : []
+        : (info?.variants ?? [])
+    if (opts.length === 0) {
+      selectedThinkingLevel.value = ''
+      return
+    }
+    const preferredFromHash = selectedModel.value.includes('#')
+      ? selectedModel.value.slice(selectedModel.value.lastIndexOf('#') + 1)
+      : ''
+    const preferred =
+      preferredFromHash ||
+      (selectedThinkingLevel.value && opts.includes(selectedThinkingLevel.value)
+        ? selectedThinkingLevel.value
+        : '') ||
+      info?.defaultThinkingLevel ||
+      (backend === 'builtin' ? globalDefault : opts[0])
+    selectedThinkingLevel.value = clampToOptions(opts, preferred)
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  if (!modelsStore.services.length) {
+    void modelsStore.loadDefaults()
+  }
+})
 const modelOk = ref(false)
 const modelFailed = ref(false)
 const modelIntersectionEmpty = ref(false)
@@ -968,6 +1017,15 @@ async function createSession() {
     selectedCapabilities.value?.planMode === true && selectedExecutionMode.value === 'plan'
   const draftToPromote = prewarmDraftId.value
   const promotedCommands = prewarmCommands.value ? [...prewarmCommands.value] : undefined
+  const rawBaseModel = selectedModel.value.includes('#')
+    ? selectedModel.value.slice(0, selectedModel.value.lastIndexOf('#'))
+    : selectedModel.value
+  const effectiveThinking =
+    availableThinkingOptions.value.length > 0 ? selectedThinkingLevel.value : ''
+  const wireModel =
+    selectedBackend.value !== 'builtin' && effectiveThinking
+      ? `${rawBaseModel}#${effectiveThinking}`
+      : rawBaseModel
   const created = await sessions.createSession(
     targetProjectId,
     {
@@ -976,7 +1034,8 @@ async function createSession() {
         ? { worktreeId: selectedWorktreeId.value }
         : {}),
       ...(finalMessage !== '' ? { message: finalMessage } : {}),
-      ...(withModel ? { model: selectedModel.value } : {}),
+      ...(withModel ? { model: wireModel } : {}),
+      ...(withModel && effectiveThinking ? { thinkingLevel: effectiveThinking } : {}),
       ...(withPlanMode ? { executionMode: selectedExecutionMode.value } : {}),
       ...(attachedImages.value.length > 0 ? { images: attachedImages.value } : {}),
       ...(draftToPromote ? { draftId: draftToPromote } : {}),
@@ -1150,9 +1209,15 @@ async function createSession() {
               :model-selection="true"
               :live-models="prewarmModels"
               :prewarm-loading="prewarmLoading"
+              @selected-model="activeModelInfo = $event"
               @status="modelOk = $event"
               @failed="modelFailed = $event"
               @intersection-empty="modelIntersectionEmpty = $event"
+            />
+            <ThinkingLevelSelect
+              v-if="sessionMode === 'agent' && selectedCapabilities?.modelSelection && availableThinkingOptions.length > 0"
+              v-model="selectedThinkingLevel"
+              :options="availableThinkingOptions"
             />
             <ExecutionModeSwitch
               v-if="sessionMode === 'agent' && selectedCapabilities?.planMode"

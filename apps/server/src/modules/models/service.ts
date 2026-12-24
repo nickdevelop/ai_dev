@@ -1,9 +1,21 @@
 import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { modelServices, models, type AppDb } from "../../db/index.ts";
+import type { ModelApi, ModelCompat, ModelThinkingLevel, ThinkingLevelMap } from "@dev-platform/shared";
+import { getAppConfig, modelServices, models, setAppConfig, type AppDb } from "../../db/index.ts";
 import type { SecretCipher } from "../../infra/crypto.ts";
+import {
+  DEFAULT_GLOBAL_THINKING_LEVEL,
+  normalizeModelApi,
+  normalizeThinkingLevel,
+  parseModelCompat,
+  parseThinkingLevelMap,
+} from "../../engines/pi/model-config.ts";
 
 export type ModelType = "llm" | "embedding";
+
+export interface ModelDefaultsDto {
+  defaultThinkingLevel: ModelThinkingLevel;
+}
 
 export interface ModelDto {
   id: number;
@@ -14,6 +26,11 @@ export interface ModelDto {
   supportsText: boolean;
   supportsImage: boolean;
   supportsTools: boolean;
+  reasoning: boolean;
+  defaultThinkingLevel?: ModelThinkingLevel;
+  api?: ModelApi;
+  thinkingLevelMap?: ThinkingLevelMap;
+  compat?: ModelCompat;
   contextTokens: number;
   outputTokens: number;
   dimensions: number;
@@ -45,6 +62,11 @@ export interface ModelInput {
   supportsText?: boolean;
   supportsImage?: boolean;
   supportsTools?: boolean;
+  reasoning?: boolean;
+  defaultThinkingLevel?: ModelThinkingLevel | "";
+  api?: ModelApi | "";
+  thinkingLevelMap?: ThinkingLevelMap;
+  compat?: ModelCompat;
   contextTokens?: number;
   outputTokens?: number;
   dimensions?: number;
@@ -63,6 +85,11 @@ export interface ResolvedModelCredential {
   outputTokens: number;
   supportsTools: boolean;
   supportsImage: boolean;
+  reasoning: boolean;
+  defaultThinkingLevel?: ModelThinkingLevel;
+  api?: ModelApi;
+  thinkingLevelMap: ThinkingLevelMap;
+  compat: ModelCompat;
 }
 
 function normalizeBaseUrl(raw: string): string {
@@ -176,10 +203,36 @@ export class ModelConfigService {
     return res.length > 0;
   }
 
+  getModelDefaults(): ModelDefaultsDto {
+    const stored = getAppConfig<{ defaultThinkingLevel?: string }>(
+      this.appDb,
+      "settings.model_defaults",
+      { defaultThinkingLevel: DEFAULT_GLOBAL_THINKING_LEVEL },
+    );
+    return {
+      defaultThinkingLevel:
+        normalizeThinkingLevel(stored?.defaultThinkingLevel) ?? DEFAULT_GLOBAL_THINKING_LEVEL,
+    };
+  }
+
+  setModelDefaults(input: { defaultThinkingLevel?: string }): ModelDefaultsDto {
+    const next: ModelDefaultsDto = {
+      defaultThinkingLevel:
+        normalizeThinkingLevel(input.defaultThinkingLevel) ?? DEFAULT_GLOBAL_THINKING_LEVEL,
+    };
+    setAppConfig(this.appDb, "settings.model_defaults", next);
+    return next;
+  }
+
   addModel(serviceId: number, input: ModelInput): ModelDto | null {
     const svc = this.appDb.db.select().from(modelServices).where(eq(modelServices.id, serviceId)).get();
     if (!svc) return null;
     const now = new Date().toISOString();
+    const defaultThinkingLevel =
+      input.defaultThinkingLevel ? (normalizeThinkingLevel(input.defaultThinkingLevel) ?? "") : "";
+    const api = input.api ? (normalizeModelApi(input.api) ?? "") : "";
+    const thinkingLevelMap = parseThinkingLevelMap(input.thinkingLevelMap);
+    const compat = parseModelCompat(input.compat);
     const inserted = this.appDb.db
       .insert(models)
       .values({
@@ -190,6 +243,11 @@ export class ModelConfigService {
         supportsText: input.supportsText ?? true,
         supportsImage: input.supportsImage ?? false,
         supportsTools: input.supportsTools ?? true,
+        reasoning: input.reasoning ?? false,
+        defaultThinkingLevel,
+        api,
+        thinkingLevelMapJson: JSON.stringify(thinkingLevelMap),
+        compatJson: JSON.stringify(compat),
         contextTokens: input.contextTokens ?? 128000,
         outputTokens: input.outputTokens ?? 8192,
         dimensions: input.dimensions ?? 0,
@@ -211,6 +269,22 @@ export class ModelConfigService {
       .where(eq(modelServices.id, existing.serviceId))
       .get();
     const now = new Date().toISOString();
+    const nextDefaultThinkingLevel =
+      input.defaultThinkingLevel !== undefined
+        ? (input.defaultThinkingLevel ? (normalizeThinkingLevel(input.defaultThinkingLevel) ?? "") : "")
+        : existing.defaultThinkingLevel;
+    const nextApi =
+      input.api !== undefined
+        ? (input.api ? (normalizeModelApi(input.api) ?? "") : "")
+        : existing.api;
+    const nextThinkingLevelMapJson =
+      input.thinkingLevelMap !== undefined
+        ? JSON.stringify(parseThinkingLevelMap(input.thinkingLevelMap))
+        : existing.thinkingLevelMapJson;
+    const nextCompatJson =
+      input.compat !== undefined
+        ? JSON.stringify(parseModelCompat(input.compat))
+        : existing.compatJson;
     const updated = this.appDb.db
       .update(models)
       .set({
@@ -220,6 +294,11 @@ export class ModelConfigService {
         supportsText: input.supportsText ?? existing.supportsText,
         supportsImage: input.supportsImage ?? existing.supportsImage,
         supportsTools: input.supportsTools ?? existing.supportsTools,
+        reasoning: input.reasoning ?? existing.reasoning,
+        defaultThinkingLevel: nextDefaultThinkingLevel,
+        api: nextApi,
+        thinkingLevelMapJson: nextThinkingLevelMapJson,
+        compatJson: nextCompatJson,
         contextTokens: input.contextTokens ?? existing.contextTokens,
         outputTokens: input.outputTokens ?? existing.outputTokens,
         dimensions: input.dimensions ?? existing.dimensions,
@@ -366,7 +445,9 @@ export class ModelConfigService {
     if (typeof selector === "number" && selector > 0) {
       match = modelRows.find((m) => m.id === selector);
     } else if (typeof selector === "string" && selector.trim()) {
-      const s = selector.trim();
+      const raw = selector.trim();
+      const hashIdx = raw.lastIndexOf("#");
+      const s = hashIdx > 0 ? raw.slice(0, hashIdx).trim() : raw;
       const asNum = Number(s);
       if (Number.isInteger(asNum) && asNum > 0) {
         match = modelRows.find((m) => m.id === asNum);
@@ -403,6 +484,11 @@ export class ModelConfigService {
       outputTokens: match.outputTokens,
       supportsTools: match.supportsTools,
       supportsImage: match.supportsImage,
+      reasoning: Boolean(match.reasoning),
+      defaultThinkingLevel: normalizeThinkingLevel(match.defaultThinkingLevel),
+      api: normalizeModelApi(match.api),
+      thinkingLevelMap: parseThinkingLevelMap(match.thinkingLevelMapJson),
+      compat: parseModelCompat(match.compatJson),
     };
   }
 
@@ -436,10 +522,17 @@ export class ModelConfigService {
       outputTokens: match.outputTokens,
       supportsTools: false,
       supportsImage: false,
+      reasoning: false,
+      thinkingLevelMap: {},
+      compat: {},
     };
   }
 
   private toModelDto(m: typeof models.$inferSelect, serviceEnabled: boolean): ModelDto {
+    const thinkingLevelMap = parseThinkingLevelMap(m.thinkingLevelMapJson);
+    const compat = parseModelCompat(m.compatJson);
+    const defaultThinkingLevel = normalizeThinkingLevel(m.defaultThinkingLevel);
+    const api = normalizeModelApi(m.api);
     return {
       id: m.id,
       serviceId: m.serviceId,
@@ -449,6 +542,11 @@ export class ModelConfigService {
       supportsText: m.supportsText,
       supportsImage: m.supportsImage,
       supportsTools: m.supportsTools,
+      reasoning: Boolean(m.reasoning),
+      ...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+      ...(api ? { api } : {}),
+      ...(Object.keys(thinkingLevelMap).length > 0 ? { thinkingLevelMap } : {}),
+      ...(Object.keys(compat).length > 0 ? { compat } : {}),
       contextTokens: m.contextTokens,
       outputTokens: m.outputTokens,
       dimensions: m.dimensions,
