@@ -433,6 +433,15 @@ async function handleDelete(server: McpServer) {
   }
 }
 
+async function handleToggleBuiltinServer(server: McpServer, nextVal: boolean) {
+  try {
+    await mcpStore.setBuiltinServerEnabled(server.slug, nextVal)
+    ElMessage.success(nextVal ? `已启用内置能力「${server.name}」` : `已停用内置能力「${server.name}」`)
+  } catch (err: any) {
+    ElMessage.error(err?.message || mcpStore.error || '切换内置能力状态失败')
+  }
+}
+
 async function handleToggleTool(row: AggregatedToolRow, nextVal: boolean) {
   try {
     await mcpStore.updateToolConfig(row.server.slug, {
@@ -768,6 +777,14 @@ function statusDotClass(status: string): string {
 
               <div class="service-detail-actions">
                 <template v-if="activeService.kind === 'builtin'">
+                  <el-switch
+                    size="small"
+                    :model-value="activeService.enabled"
+                    :loading="mcpStore.updatingBuiltinSlug === activeService.slug"
+                    :aria-label="activeService.enabled ? '停用内置能力' : '启用内置能力'"
+                    :data-test="`switch-mcp-builtin-${activeService.slug}`"
+                    @update:model-value="(val: string | number | boolean) => handleToggleBuiltinServer(activeService as McpServer, Boolean(val))"
+                  />
                   <el-button
                     v-if="activeService.slug === 'knowledge'"
                     size="small"
@@ -1115,6 +1132,14 @@ function statusDotClass(status: string): string {
                 </el-tag>
               </div>
               <div class="builtin-head-actions">
+                <el-switch
+                  size="small"
+                  :model-value="srv.enabled"
+                  :loading="mcpStore.updatingBuiltinSlug === srv.slug"
+                  :aria-label="srv.enabled ? '停用内置能力' : '启用内置能力'"
+                  :data-test="`switch-mcp-builtin-${srv.slug}`"
+                  @update:model-value="(val: string | number | boolean) => handleToggleBuiltinServer(srv, Boolean(val))"
+                />
                 <span class="builtin-count font-mono">
                   {{ srv.enabledToolCount ?? srv.toolCount }} / {{ srv.toolCount }} 个工具
                 </span>

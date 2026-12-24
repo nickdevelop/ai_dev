@@ -36,6 +36,7 @@ const props = withDefaults(
     disabled?: boolean
     showSearch?: boolean
     align?: 'left' | 'right'
+    placement?: 'bottom' | 'top'
   }>(),
   {
     searchPlaceholder: '搜索…',
@@ -47,6 +48,7 @@ const props = withDefaults(
     showSearch: true,
     disabled: false,
     align: 'left',
+    placement: 'bottom',
   },
 )
 
@@ -237,7 +239,10 @@ defineExpose({ open, close, isOpen, filteredOptions })
     <div
       v-if="isOpen"
       class="context-popover"
-      :class="{ 'is-align-right': align === 'right' }"
+      :class="{
+        'is-align-right': align === 'right',
+        'is-placement-top': placement === 'top',
+      }"
       role="listbox"
       :aria-label="ariaLabel || placeholder"
       :data-test="dataTest ? `${dataTest}-menu` : undefined"
@@ -462,6 +467,11 @@ defineExpose({ open, close, isOpen, filteredOptions })
 .context-popover.is-align-right {
   left: auto;
   right: 0;
+}
+
+.context-popover.is-placement-top {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
 .context-popover-head {

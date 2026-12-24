@@ -77,11 +77,18 @@ const modelFull = computed(() => {
   return sessionsStore.sessionDisplayModel(props.session.id, props.session.model)
 })
 
-const modelLabel = computed(() => {
+const modelBase = computed(() => {
   const full = modelFull.value
-  if (!full) return isCollab.value ? '协同' : ''
-  const slash = full.lastIndexOf('/')
-  return slash >= 0 ? full.slice(slash + 1) : full
+  if (!full) return ''
+  const hash = full.indexOf('#')
+  return hash >= 0 ? full.slice(0, hash) : full
+})
+
+const modelLabel = computed(() => {
+  const base = modelBase.value
+  if (!base) return isCollab.value ? '协同' : ''
+  const slash = base.lastIndexOf('/')
+  return slash >= 0 ? base.slice(slash + 1) : base
 })
 </script>
 
@@ -100,10 +107,8 @@ const modelLabel = computed(() => {
     @keydown.enter.prevent="emit('select', session.id)"
     @keydown.space.prevent="emit('select', session.id)"
   >
-    <!-- Rows 1-2: Logo + Running indicator + 2-line Title + Optional BOT source badge -->
+    <!-- Rows 1-2: 2-line Title + Optional BOT source badge -->
     <div class="session-row-top flex items-start gap-1.5 mb-0.5 min-w-0">
-      <BackendIcon class="mt-0.5 shrink-0" :backend="session.backend" :kind="session.kind" />
-      <RunningIndicator v-if="isRunning" class="mt-0.5 shrink-0" />
       <span
         class="title line-clamp-2 break-words text-sm leading-snug font-medium text-platform-text flex-1 min-w-0"
         :title="displayTitle"
@@ -120,21 +125,25 @@ const modelLabel = computed(() => {
       </span>
     </div>
 
-    <!-- Row 3: Project name (recent) or worktree/model tag (project) on the left; time and delete action on the right -->
+    <!-- Row 3: Agent/Running icons + Project name (recent) or worktree + Agent/Running icons + model tag (project) on the left; time and delete action on the right -->
     <div class="session-row-bottom flex items-center justify-between gap-1 text-2xs text-platform-text-muted">
       <div class="session-bottom-left flex items-center gap-1 min-w-0">
-        <span
-          v-if="props.variant === 'recent' && props.projectName"
-          class="session-project text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 truncate"
-          :title="props.projectName"
-          data-test="session-project"
-        >
-          {{ props.projectName }}
-        </span>
-        <template v-else-if="props.variant !== 'recent'">
+        <template v-if="props.variant === 'recent'">
+          <BackendIcon class="shrink-0" :backend="session.backend" :kind="session.kind" />
+          <RunningIndicator v-if="isRunning" class="shrink-0" />
+          <span
+            v-if="props.projectName"
+            class="session-project text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            :title="props.projectName"
+            data-test="session-project"
+          >
+            {{ props.projectName }}
+          </span>
+        </template>
+        <template v-else>
           <span
             v-if="props.worktreeLabel"
-            class="session-worktree flex items-center gap-1 text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 truncate"
+            class="session-worktree flex items-center gap-1 text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="`工作树：${props.worktreeLabel}`"
             data-test="session-worktree"
           >
@@ -146,10 +155,12 @@ const modelLabel = computed(() => {
             </svg>
             <span class="truncate">{{ props.worktreeLabel }}</span>
           </span>
+          <BackendIcon class="shrink-0" :backend="session.backend" :kind="session.kind" />
+          <RunningIndicator v-if="isRunning" class="shrink-0" />
           <span
             v-if="modelLabel"
-            class="session-model text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 truncate"
-            :title="modelFull"
+            class="session-model text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            :title="modelBase || modelFull"
             data-test="session-model"
           >
             {{ modelLabel }}

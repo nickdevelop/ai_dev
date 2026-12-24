@@ -42,7 +42,6 @@ import MessageView from './rendering/MessageView.vue'
 import CapabilityControls from './CapabilityControls.vue'
 import ModelSelect from './composer/ModelSelect.vue'
 import ThinkingLevelSelect from '../../shared/components/ThinkingLevelSelect.vue'
-import ExecutionModeSwitch from './composer/ExecutionModeSwitch.vue'
 import { useModelsStore } from '../../stores/models'
 import { clampToOptions } from '../../shared/utils/thinkingLevels'
 import type { ModelInfo } from '../../api/agents'
@@ -1309,11 +1308,6 @@ async function removeSession() {
                   v-if="activeSession.capabilities?.modelSelection && availableThinkingOptions.length > 0"
                   v-model="selectedThinkingLevel"
                   :options="availableThinkingOptions"
-                  :disabled="isRunning"
-                />
-                <ExecutionModeSwitch
-                  v-if="activeSession.capabilities?.planMode"
-                  v-model="selectedExecutionMode"
                   :disabled="isRunning"
                 />
                 <ContextUsageMeter

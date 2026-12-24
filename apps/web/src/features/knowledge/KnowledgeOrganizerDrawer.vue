@@ -10,7 +10,6 @@ import { useKnowledgeStore } from '../../stores/knowledge'
 import { useSessionsStore } from '../../stores/sessions'
 import SessionChatPanel from '../chat/SessionChatPanel.vue'
 import ChatComposerFrame from '../chat/composer/ChatComposerFrame.vue'
-import ExecutionModeSwitch from '../chat/composer/ExecutionModeSwitch.vue'
 import ModelSelect from '../../shared/components/ModelSelect.vue'
 import { useComposerKeyboard } from '../chat/composer/useComposerKeyboard'
 
@@ -350,11 +349,6 @@ async function submitNewSession(overrideText?: string) {
                 v-model="selectedModel"
                 :backend="organizerBackend"
                 :model-selection="backendCaps?.modelSelection ?? true"
-              />
-              <ExecutionModeSwitch
-                v-if="backendCaps?.planMode"
-                v-model="selectedExecutionMode"
-                :disabled="sending"
               />
             </template>
           </ChatComposerFrame>

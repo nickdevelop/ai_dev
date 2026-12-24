@@ -148,6 +148,10 @@ export function deleteMcpServer(id: number): Promise<void> {
   return mutate<void>('DELETE', `/mcp/servers/${id}`)
 }
 
+export function updateBuiltinMcpEnabled(slug: string, enabled: boolean): Promise<McpServer> {
+  return mutate<McpServer>('PUT', `/mcp/builtin/${encodeURIComponent(slug)}`, { enabled })
+}
+
 export function updateMcpToolConfig(slug: string, input: McpToolConfigInput): Promise<McpServer> {
   return mutate<McpServer>('PUT', `/mcp/server-tools/${encodeURIComponent(slug)}`, input)
 }

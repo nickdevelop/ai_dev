@@ -90,6 +90,17 @@ export function createMcpRoutes(mcp: McpService): Hono {
     return c.body(null, 204);
   });
 
+  app.put("/builtin/:slug", async (c) => {
+    const slug = c.req.param("slug");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body || typeof body.enabled !== "boolean") {
+      return apiError(c, 400, "invalid_request", "enabled (boolean) is required");
+    }
+    const updated = mcp.setBuiltinServerEnabled(slug, body.enabled);
+    if (!updated) return apiError(c, 404, "not_found");
+    return c.json(updated);
+  });
+
   app.put("/server-tools/:slug", async (c) => {
     const slug = c.req.param("slug");
     const body = await c.req.json<any>().catch(() => null);

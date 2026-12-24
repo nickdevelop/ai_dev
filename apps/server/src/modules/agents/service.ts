@@ -97,7 +97,7 @@ export function getBackendCapabilities(backend: string): Capabilities {
     rawEvents: false,
     sessionPrewarm: true,
     sessionReference: true,
-    planMode: backend === "builtin",
+    planMode: false,
   };
 }
 

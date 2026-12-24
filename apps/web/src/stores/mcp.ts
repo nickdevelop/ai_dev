@@ -12,6 +12,7 @@ import {
   testMcpServer,
   reconnectMcpServer,
   deleteMcpServer,
+  updateBuiltinMcpEnabled,
   updateMcpToolConfig,
   type McpOverview,
   type McpServer,
@@ -30,6 +31,7 @@ export const useMcpStore = defineStore('mcp', {
     syncingBackend: '',
     savingServer: false,
     reconnectingId: 0,
+    updatingBuiltinSlug: '',
     updatingToolKey: '',
     error: '',
   }),
@@ -211,6 +213,27 @@ export const useMcpStore = defineStore('mcp', {
           this.error = describeApiError(err)
         }
         throw err
+      }
+    },
+
+    async setBuiltinServerEnabled(slug: string, enabled: boolean): Promise<McpServer> {
+      this.updatingBuiltinSlug = slug
+      try {
+        const updated = await updateBuiltinMcpEnabled(slug, enabled)
+        if (this.overview) {
+          this.overview.servers = this.overview.servers.map((srv) =>
+            srv.slug === updated.slug ? updated : srv,
+          )
+        }
+        this.error = ''
+        return updated
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
+      } finally {
+        this.updatingBuiltinSlug = ''
       }
     },
 

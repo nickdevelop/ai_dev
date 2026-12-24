@@ -243,9 +243,11 @@ export class McpService {
   listServers(): McpServerDto[] {
     const rows = this.appDb.db.select().from(mcpServers).all();
     const externalDtos = rows.map((r) => this.toDto(r));
+    const builtinEnabledMap = this.getBuiltinEnabledMap();
     const builtinDtos: McpServerDto[] = [];
     let syntheticId = -1;
     for (const provider of this.platformProviders.values()) {
+      const serverEnabled = builtinEnabledMap[provider.slug] !== false;
       const cfgRows = this.appDb.db
         .select()
         .from(mcpToolConfigs)
@@ -276,16 +278,32 @@ export class McpService {
         name: provider.name,
         description: provider.description,
         transport: "http",
-        enabled: true,
+        enabled: serverEnabled,
         hasEnvSecrets: false,
         hasHeaderSecrets: false,
-        status: "connected",
+        status: serverEnabled ? "connected" : "disabled",
         tools,
         toolCount: tools.length,
-        enabledToolCount: tools.filter((t) => t.enabled).length,
+        enabledToolCount: serverEnabled ? tools.filter((t) => t.enabled).length : 0,
       });
     }
     return [...builtinDtos, ...externalDtos];
+  }
+
+  private getBuiltinEnabledMap(): Record<string, boolean> {
+    const map = getAppConfig<Record<string, boolean> | null>(
+      this.appDb,
+      "mcp.builtin_enabled",
+      null,
+    );
+    return map && typeof map === "object" ? map : {};
+  }
+
+  setBuiltinServerEnabled(slug: string, enabled: boolean): McpServerDto | null {
+    if (!this.platformProviders.has(slug)) return null;
+    const map = { ...this.getBuiltinEnabledMap(), [slug]: Boolean(enabled) };
+    setAppConfig(this.appDb, "mcp.builtin_enabled", map);
+    return this.listServers().find((s) => s.slug === slug) ?? null;
   }
 
   getEnabledTools(opts?: { allowedServerSlugs?: string[] }): EnabledMcpTool[] {

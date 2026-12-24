@@ -37,14 +37,12 @@ import {
   getSessionHistory,
   prewarmSession,
   type BackendId,
-  type ExecutionMode,
   type ImageAttachment,
   type PlatformCommand,
 } from '../../../api/sessions'
 import ContextLabelPicker, { type ContextPickerOption } from './ContextLabelPicker.vue'
 import BackendIcon from '../../../shared/components/BackendIcon.vue'
 import ModelSelect from './ModelSelect.vue'
-import ExecutionModeSwitch from './ExecutionModeSwitch.vue'
 import ComposerDropdown from './dropdown/ComposerDropdown.vue'
 import { useComposerDropdown } from './dropdown/useComposerDropdown'
 import { ProviderSlashSource } from './dropdown/sources/ProviderSlashSource'
@@ -115,7 +113,6 @@ if (routeProjectId !== null && initialDraft.projectId !== routeProjectId) {
 let isRestoringDraft = false
 
 const sessionMode = ref<'agent' | 'collab'>('agent')
-const selectedExecutionMode = ref<ExecutionMode>('build')
 const selectedGroupId = ref<number | null>(null)
 
 const groupOptions = computed<ContextPickerOption<number>[]>(() => {
@@ -902,7 +899,6 @@ function resetComposer() {
   attachedFlowPrompt.value = null
   attachedSessions.value = []
   attachedKnowledgeDocs.value = []
-  selectedExecutionMode.value = 'build'
   selectedBackend.value = defaultSelectableBackend()
   selectedModel.value = ''
   modelOk.value = false
@@ -1013,8 +1009,6 @@ async function createSession() {
     selectedCapabilities.value?.modelSelection === true &&
     modelOk.value &&
     selectedModel.value !== ''
-  const withPlanMode =
-    selectedCapabilities.value?.planMode === true && selectedExecutionMode.value === 'plan'
   const draftToPromote = prewarmDraftId.value
   const promotedCommands = prewarmCommands.value ? [...prewarmCommands.value] : undefined
   const rawBaseModel = selectedModel.value.includes('#')
@@ -1036,7 +1030,6 @@ async function createSession() {
       ...(finalMessage !== '' ? { message: finalMessage } : {}),
       ...(withModel ? { model: wireModel } : {}),
       ...(withModel && effectiveThinking ? { thinkingLevel: effectiveThinking } : {}),
-      ...(withPlanMode ? { executionMode: selectedExecutionMode.value } : {}),
       ...(attachedImages.value.length > 0 ? { images: attachedImages.value } : {}),
       ...(draftToPromote ? { draftId: draftToPromote } : {}),
     },
@@ -1219,10 +1212,6 @@ async function createSession() {
               v-model="selectedThinkingLevel"
               :options="availableThinkingOptions"
             />
-            <ExecutionModeSwitch
-              v-if="sessionMode === 'agent' && selectedCapabilities?.planMode"
-              v-model="selectedExecutionMode"
-            />
           </template>
 
           <template #bar-right>
@@ -1245,6 +1234,7 @@ async function createSession() {
               clearable
               :footer-text="projectFooterText"
               :footer-action-label="Array.isArray(projectsStore.projects) && projectsStore.projects.length === 0 ? '新建项目' : undefined"
+              placement="top"
               data-test="project-select"
               aria-label="选择项目"
               @clear="onClearProject"
@@ -1269,6 +1259,7 @@ async function createSession() {
                   mono-sub
                   :footer-text="worktreeFooterText"
                   footer-action-label="管理工作树"
+                  placement="top"
                   data-test="worktree-select"
                   aria-label="选择工作树"
                   @footer-action="onManageWorktrees"
@@ -1295,6 +1286,7 @@ async function createSession() {
               search-placeholder="搜索 Agent…"
               no-data-text="没有匹配的 Agent"
               align="right"
+              placement="top"
               data-test="agent-picker"
               aria-label="选择 Agent"
               @update:model-value="onPickBackend"
@@ -1327,6 +1319,7 @@ async function createSession() {
               search-placeholder="搜索协同团队…"
               no-data-text="没有匹配的协同团队"
               align="right"
+              placement="top"
               data-test="group-select"
               aria-label="选择协同团队"
             >

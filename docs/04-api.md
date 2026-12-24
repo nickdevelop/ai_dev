@@ -199,6 +199,7 @@
 | `POST` | `/api/mcp/servers/test` | 测试外部 MCP 连接与工具发现 |
 | `PUT` / `DELETE` | `/api/mcp/servers/:id` | 更新 / 删除外部 MCP 服务器 |
 | `POST` | `/api/mcp/servers/:id/reconnect` | 重连指定 MCP 服务器 |
+| `PUT` | `/api/mcp/builtin/:slug` | 开启或关闭指定内置 MCP 能力服务（`{ enabled: boolean }`） |
 | `PUT` | `/api/mcp/server-tools/:slug` | 更新指定 MCP 服务下各工具的启停、别名与描述 |
 
 ### 9.2 组织提示词库（`/api/prompts`）
