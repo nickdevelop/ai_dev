@@ -89,8 +89,8 @@ flowchart TB
      - 核心工作台：`auth`、`events`、`models`、`agents`、`projects`、`sessions`、`chat`、`mcp`、`prompts`、`settings`。
      - 组织与自动化：`knowledge`、`memory`、`roles`、`groups`（含 `FlowEngine`）、`tasks`（含 `croner` 调度）、`bot`（微信渠道适配器）。
 4. **AI 引擎层（`src/engines/*`）**
-   - **`engines/pi/`**：封装 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai`，负责模型解析、SSE 流桥接（`stream-bridge.ts`）、默认系统提示词（`system-prompt.ts`）、默认 4 工具（`tools.ts`）与 `AGENTS.md` / `Skills` 发现（`skills.ts`）。
-   - **`engines/acp/`**：封装外部 ACP CLI 进程管理（`adapters.ts`、`engine.ts`）、模型探测同步（`models.ts`）以及权限/表单人机交互协调器（`elicitation.ts`）。
+   - **`src/engines/pi/`**：封装 `@earendil-works/pi-coding-agent`（`createAgentSession`）、`@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai`，负责模型解析、SSE 流桥接（`stream-bridge.ts`）、SQLite 会话存储（`session-store.ts`）与 `AGENTS.md` / `Skills` 发现（`skills.ts`）。
+   - **`src/engines/acp/`**：封装外部 ACP CLI 长驻进程管理（`adapters.ts`、`host.ts`）与模型探测同步（`models.ts`）；人机交互协调器 `InteractionCoordinator` 上移至 `src/engines/elicitation.ts`，供 Pi 与 ACP 引擎共用。
 5. **基础设施与存储层（`src/db/`, `src/infra/`）**
    - `db/index.ts` + `db/schema.ts`：统一内置 `node:sqlite`（WAL 模式 + 外键开启，兼容 Bun 1.5+ 与 Electron Node 22+）+ Drizzle ORM。
    - `db/blobs.ts`：大内容 Blob 落盘存储（`<dataDir>/blobs/`）。
@@ -106,7 +106,7 @@ flowchart TB
 前端采用 **Feature-Sliced（按业务特性划分）+ Pinia 状态层 + 统一 API 客户端** 架构：
 
 - **`src/api/`**：封装 `client.ts`（统一处理 Cookie、CSRF Token 自动附带、401 全局跳转登录）及各业务域 REST/SSE 客户端。
-- **`src/stores/`**：18 个 Pinia Store，按职责划分为基础状态（`auth`、`settings`、`models`、`agents`、`projects`、`worktrees`、`mcp`、`prompts`）与工作台运行态（`sessions`、`sessionHistoryState`、`chats`、`openTabs`、`drafts`、`interactions`、`workspaceDock`、`fileTreeState`、`quickAssistant`、`viewport`）。
+- **`src/stores/`**：23 个 Pinia Store（外加 `sessionHistoryState.ts` 辅助模块），按职责划分为基础状态与工作台运行态（含 `knowledge`、`memories`、`roles`、`groups`、`tasks`、`bot`）。
 - **`src/features/`**：
   - `workspace/`：`AppShell.vue` 三栏主壳、`UnifiedLeftNav.vue` 左侧导航、`WorkspaceDockPanel.vue` 右侧文件/Diff 停靠区。
   - `chat/`：编程会话面板（`SessionChatPanel.vue`）、新建会话（`NewSessionPanel.vue`）、纯对话（`pure/ChatPanel.vue`）、快捷助手（`quick/`）、交互审批卡片（`interactions/`）、Markdown/代码/工具渲染（`rendering/`）。
@@ -123,7 +123,7 @@ flowchart TB
 1. **Gate 1（原生依赖门禁）**：递归扫描 `node_modules`，禁止服务端运行时必需依赖出现任何 `.node` 或 `.wasm` 文件（前端/Electron 构建期工具及未加载的可选语音依赖 `silk-wasm` 列入显式白名单，不进入后端必需产物）。
 2. **Gate 2（全工作区类型检查门禁）**：执行 `bun run typecheck`（`server` + `web` + `desktop`）。
 3. **前端构建**：执行 `vite build` 生成 `apps/web/dist`。
-4. **桌面端编译**：执行 `tsc -p apps/desktop/tsconfig.json` 生成 `apps/desktop/dist` 并打包精简服务端 `apps/desktop/dist/server.mjs`。
+4. **桌面端编译**：执行 `tsc -p apps/desktop/tsconfig.json` 生成 `apps/desktop/dist` 并打包精简服务端 `apps/desktop/dist/server.mjs`（桌面端通过 `ELECTRON_RUN_AS_NODE=1` 拉起该 Node 目标 bundle，而非独立单文件二进制）。
 5. **单文件交叉编译**：使用 `bun build --compile --minify` 分别编译 `linux-x64`、`linux-arm64`、`windows-x64` 可执行二进制至 `dist/bin/`。
 
 ### 5.2 独立发布包结构（`scripts/release.ts`）

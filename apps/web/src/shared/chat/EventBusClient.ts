@@ -5,8 +5,8 @@ import {
   type SubscriptionSnapshot,
 } from '../../api/events'
 import type { StreamStatus } from './sessionLog'
-import type { StreamStore } from './SessionEventStream'
-import { consumeEventFrame } from './SessionEventStream'
+import type { StreamStore } from './sessionEventFrame'
+import { consumeEventFrame } from './sessionEventFrame'
 import { unifiedEventBus } from '../events/UnifiedEventBusClient'
 import type { EventEnvelope } from '../../api/events'
 

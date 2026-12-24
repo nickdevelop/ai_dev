@@ -7,24 +7,13 @@
 // page and the quick-assistant popover) can stream different conversations simultaneously
 // over a single multiplexed SSE connection without closing each other.
 
-import type { Chat, ChatDelta, ChatMessage, ChatSnapshot, ChatTurn } from '../../api/chats'
-import type { StreamStatus } from './entry'
 import {
   subscribeChatOnBus,
   unsubscribeChatFromBus,
+  type ChatStreamStore,
 } from './ChatEventBusClient'
 
-export interface ChatStreamStore {
-  streamStatus: Record<number, StreamStatus>
-  applySnapshot: (snapshot: ChatSnapshot) => void
-  // Callbacks carry the conversation id so a store can keep several
-  // conversations' state without relying on a global "active" pointer.
-  applyDelta: (chatId: number, delta: ChatDelta) => void
-  applyMessageUpdate: (chatId: number, message: ChatMessage) => void
-  applyConversation: (chat: Chat) => void
-  applyTurn: (chatId: number, turn: ChatTurn) => void
-  handleClosed: (chatId: number, reason: string) => void
-}
+export type { ChatStreamStore }
 
 export interface ChatStream {
   open: (chatId: number) => void

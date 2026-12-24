@@ -653,12 +653,12 @@ function statusDotClass(status: string): string {
           </div>
 
           <div class="endpoint-row">
-            <span class="endpoint-label">Stdio 桥接命令</span>
+            <span class="endpoint-label">HTTP 探测示例</span>
             <code class="endpoint-code font-mono">{{ overview.stdioBridgeCommand }}</code>
             <el-button
               size="small"
               :icon="CopyDocument"
-              @click="copyText(overview.stdioBridgeCommand, 'Stdio 桥接命令')"
+              @click="copyText(overview.stdioBridgeCommand, 'HTTP 探测命令')"
             >
               复制
             </el-button>

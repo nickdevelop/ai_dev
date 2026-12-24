@@ -219,7 +219,7 @@
 | `GET` / `PUT` | `/api/settings/agent-general` | 读取 / 更新全局 Agent 规则（`AGENTS.md`） |
 | `GET` / `DELETE` | `/api/settings/agent-data/sessions` | 查看 / 清理内置 Agent 会话数据（支持按 `:id` 单删或全清） |
 
-> 注：后端仍兼容保留 `/api/settings/engines*` 历史端点（已标记 `@deprecated`）以防旧脚本调用，但前端设置中心已完全移除「引擎与插件」入口。
+> 注：历史兼容端点 `/api/settings/engines*` 及 `coder_plugins` 表已于 v2.0.0-alpha.3 下线。
 
 ---
 
@@ -229,7 +229,7 @@
 | :--- | :--- | :--- |
 | **知识库** | `/api/knowledge` | 知识库 CRUD、目录树、Markdown 文档读写/移动/重命名、收件箱建议 |
 | **长期记忆** | `/api/memories`, `/api/settings/memory` | 记忆 CRUD、混合检索（向量 + 词法）、Embedding 重建索引、召回策略配置 |
-| **AI 员工与团队** | `/api/roles`, `/api/groups` | 角色定义、团队成员编排、协同会话创建、Flow 运行控制与消息流 |
-| **定时任务** | `/api/tasks` | 任务 CRUD、单次/Cron 定时触发、运行记录查询（`/api/tasks/:id/runs`） |
+| **AI 员工与团队** | `/api/roles`, `/api/groups` | 角色定义、团队成员编排、协同会话创建、Flow 运行控制与消息流（SSE 频道已独立为 `flow_runs`） |
+| **定时任务** | `/api/tasks` | 任务 CRUD、单次/Cron 定时触发、运行记录查询（`/api/tasks/:id/runs`，SSE 频道为 `tasks`） |
 | **渠道机器人** | `/api/bot` | 渠道描述符、配置启停、扫码登录状态、上下文重置 |
-| **MCP 网关** | `/mcp` | JSON-RPC 2.0 Streamable HTTP 网关（需携带 `Authorization: Bearer <gatewayToken>`） |
+| **MCP 网关** | `/mcp` | JSON-RPC 2.0 Streamable HTTP 网关（fail-closed，必须携带有效 `Authorization: Bearer <gatewayToken>`） |

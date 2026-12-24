@@ -1,29 +1,50 @@
-# dev_platform v2 (Bun Full-Stack TypeScript Monorepo)
+# dev_platform v2 (Bun Workspaces Monorepo)
 
-> 当前进度：**Phase 1 ~ Phase 4 全阶段已完成并通过全栈构建、类型检查、13 组自动化测试与三平台零依赖发布验证**。
+全栈 TypeScript 研发工作台，同时支持**独立服务端部署**与 **Electron 桌面端托管本地服务**，支持 `linux-x64`、`linux-arm64`、`windows-x64` 单文件二进制发布。
 
 ## 目录结构
 
-- `packages/shared/`：前后端共享 Zod Schema 与 SSE 事件协议（`auth`、`config`、`project`、`mcp`、`session`、`events`）
-- `apps/server/`：Bun + Hono + `bun:sqlite` + Drizzle ORM 后端服务
-  - `src/db/`：SQLite WAL Schema v1、`FTS5` 全文检索索引、`BlobStore`（>64KB 工具输出自动落盘）
-  - `src/infra/`：AES-256-GCM 密钥加解密、路径穿越防护、跨平台进程树清理（`killProcessTree`）
-  - `src/engines/pi/`：内置 Pi SDK 引擎（`pi-chat` / `pi-code`）、8 个轻量编码工具、MCP 桥接、双层 `AGENTS.md` 与三层 Skills 加载器
-  - `src/engines/acp/`：基于 `@agentclientprotocol/sdk` 的外部 ACP 引擎（`opencode` / `agy`）与原生 `Elicitation` 表单双向转换
-  - `src/modules/`：`auth`、`config`、`projects`、`mcp`、`sessions`、`chat`（SSE 实时流/中断/表单挂起恢复）、`skills`
-  - `tests/phase2.test.ts`、`phase3.test.ts`、`phase4.test.ts`：覆盖后端底座、双引擎、前端静态托管与桌面 Sidecar 的 13 组集成测试
-- `apps/web/`：精简改版后的 Vue 3 + TypeScript + Vite 三栏极简工作台（移除 `xterm` 与废弃模块，直接复用 `@dev-platform/shared`）
-- `apps/desktop/`：精简版 Electron 34 桌面壳（移除终端窗口与 PTY IPC，集成 Bun 单文件 Sidecar 与远程连接分区隔离）
-- `scripts/dev.ts`、`scripts/build.ts`、`scripts/release.ts`：开发启动、零 `.node`/`.wasm` 门禁三平台构建与独立服务端发布包组装脚本
+- `packages/shared/`：共享契约与 Zod Schema（`@dev-platform/shared`）
+- `apps/server/`：Bun + Hono + `node:sqlite` + Drizzle ORM 后端服务（兼容 Electron Node.js 22+ 运行时）
+  - `src/db/`：SQLite WAL、`PRAGMA user_version` 有序迁移、`BlobStore`
+  - `src/infra/`：AES-256-GCM 加解密、符号链接感知路径防穿越（`fs-guard.ts`）、跨平台进程树清理（`process-tree.ts`）、gzip 中间件、双运行时兼容层（`runtime.ts`）
+  - `src/engines/elicitation.ts`：Pi 与 ACP 共用的人机交互协调器
+  - `src/engines/pi/`：原生 `@earendil-works/pi-coding-agent`（`createAgentSession` + `SqlitePiSessionStore`）与 `stream-bridge.ts`
+  - `src/engines/acp/`：长驻共享外部 ACP 进程托管（`opencode` / `agy`）与模型探测同步
+  - `src/modules/`：16 个业务域模块（`auth`、`events`、`models`、`agents`、`projects`、`sessions`、`chat`、`mcp`、`prompts`、`settings`、`knowledge`、`memory`、`roles`、`groups`、`tasks`、`bot`）
+  - `tests/`：`v2_aligned.test.ts`、`hardening_modules.test.ts`、`compress.test.ts`、`p0_p1_fixes.test.ts`
+- `apps/web/`：Vue 3.5 + TypeScript + Vite 8 + Pinia 4 + Element Plus + Monaco Editor 三栏工作台 SPA
+- `apps/desktop/`：Electron 37 桌面壳（通过 `ELECTRON_RUN_AS_NODE=1` 托管精简 `server.mjs` + 本地 HTTP/SSE/WS 代理）
+- `scripts/`：`dev.ts`、`build.ts`、`build-desktop-server.ts`、`release.ts`、`migrate-prompts.ts`
 
-## 快速运行与发布
+## 常用命令
 
 ```bash
-bun install --ignore-scripts
-bun scripts/build.ts --target=all
-./node_modules/.bin/tsc --noEmit -p apps/server/tsconfig.json
-./node_modules/.bin/tsc --noEmit -p apps/desktop/tsconfig.json
-bun test --timeout 10000
+# 安装依赖
+bun install
+
+# 开发热重载
+bun run dev
+
+# 全工作区类型检查（server + web + desktop）
+bun run typecheck
+
+# 运行服务端测试套件
+bun test
+
+# 构建当前平台（Gate 1 原生依赖门禁 + Gate 2 类型检查 + web + desktop + server 单文件二进制）
+bun run build
+
+# 全平台交叉编译与发布包组装
+bun run build:all
 bun scripts/release.ts
-./dist/release/dev-platform-linux-x64/platform --self-test
+
+# 服务端自检
+bun run self-test
 ```
+
+## 首次启动与访问
+
+- 默认监听 `http://127.0.0.1:8080`（可通过 `--host` / `--port` 或环境变量 `HOST` / `PORT` 覆盖）。
+- 首次访问通过界面初始化管理员密码（`/api/auth/setup`），或通过环境变量 `ADMIN_PASSWORD` 预设。
+- 详细架构、API 与开发规范见 `docs/` 目录与 `AGENTS.md`。

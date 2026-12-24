@@ -6,7 +6,7 @@
 // own trailing tokens. estimated is true exactly when any part of used is
 // estimated, and the view prefixes the figure with ~ and an 估算 tag then.
 import type { MessageUsage } from '../api/sessions'
-import type { ChatEntry } from '../stores/sessions'
+import type { ChatEntry } from './chat/sessionLog'
 
 export interface UsageParts {
   input: number

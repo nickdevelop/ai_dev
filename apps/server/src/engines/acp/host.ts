@@ -9,7 +9,7 @@ import {
 import { killProcessTree, killProcessTreeSync } from "../../infra/process-tree.ts";
 import { spawnCompat } from "../../infra/runtime.ts";
 import { ensureAgyWorkspaceTrusted, resolveAcpCommand, type AcpBackendId } from "./adapters.ts";
-import type { InteractionCoordinator } from "./elicitation.ts";
+import type { InteractionCoordinator } from "../elicitation.ts";
 
 export interface AcpRunRequest {
   sessionId: string;
@@ -263,6 +263,7 @@ export class AcpSharedHost {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
+      detached: process.platform !== "win32",
       env: { ...process.env },
     });
     this.proc = proc;

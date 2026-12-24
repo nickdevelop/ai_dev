@@ -38,8 +38,9 @@ for (const t of TARGETS) {
       "",
       "Quick start:",
       `  1. Run ./${t.outBin} (or .\\${t.outBin} on Windows)`,
-      "  2. Open http://127.0.0.1:8787 in your browser",
-      "  3. Default login: admin / admin123 (override with ADMIN_PASSWORD env var)",
+      "  2. Open http://127.0.0.1:8080 in your browser (override with --host / --port)",
+      "  3. On first visit, set the admin password via the setup page (/api/auth/setup)",
+      "     (or preset it via the ADMIN_PASSWORD environment variable)",
       "",
     ].join("\n"),
     "utf8"

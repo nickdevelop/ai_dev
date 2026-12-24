@@ -222,17 +222,6 @@ export const prompts = sqliteTable("prompts", {
   updatedAt: text("updated_at").notNull(),
 });
 
-export const coderPlugins = sqliteTable("coder_plugins", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  description: text("description").notNull().default(""),
-  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-  hooksJson: text("hooks_json").notNull().default("{}"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-
 export const knowledgeBases = sqliteTable("knowledge_bases", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   slug: text("slug").notNull().unique(),

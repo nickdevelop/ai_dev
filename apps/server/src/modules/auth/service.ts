@@ -4,6 +4,9 @@ import { hashPassword, verifyPassword } from "../../infra/runtime.ts";
 
 const PASSWORD_HASH_KEY = "auth.password_hash";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_SESSIONS = 500;
+const LOGIN_WINDOW_MS = 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
 
 export interface AuthSession {
   id: string;
@@ -20,10 +23,62 @@ export interface AuthStatus {
 
 export class AuthService {
   private sessions = new Map<string, AuthSession>();
+  private loginFailures = new Map<string, { count: number; resetAt: number }>();
   private envPassword: string;
 
   constructor(private appDb: AppDb, envPassword?: string) {
     this.envPassword = (envPassword ?? process.env.ADMIN_PASSWORD ?? "").trim();
+  }
+
+  private pruneExpiredSessions(now = Date.now()): void {
+    for (const [id, session] of this.sessions.entries()) {
+      if (now > session.expiresAt) {
+        this.sessions.delete(id);
+      }
+    }
+    if (this.sessions.size > MAX_SESSIONS) {
+      const overflow = this.sessions.size - MAX_SESSIONS;
+      let removed = 0;
+      for (const id of this.sessions.keys()) {
+        this.sessions.delete(id);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
+  }
+
+  checkLoginRateLimit(clientKey: string): { allowed: boolean; retryAfterSec?: number } {
+    const now = Date.now();
+    const rec = this.loginFailures.get(clientKey);
+    if (!rec) return { allowed: true };
+    if (now >= rec.resetAt) {
+      this.loginFailures.delete(clientKey);
+      return { allowed: true };
+    }
+    if (rec.count >= LOGIN_MAX_FAILURES) {
+      return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((rec.resetAt - now) / 1000)) };
+    }
+    return { allowed: true };
+  }
+
+  recordLoginFailure(clientKey: string): void {
+    const now = Date.now();
+    // Periodically sweep expired buckets
+    if (this.loginFailures.size > 256) {
+      for (const [k, v] of this.loginFailures.entries()) {
+        if (now >= v.resetAt) this.loginFailures.delete(k);
+      }
+    }
+    const existing = this.loginFailures.get(clientKey);
+    if (!existing || now >= existing.resetAt) {
+      this.loginFailures.set(clientKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+      return;
+    }
+    existing.count += 1;
+  }
+
+  clearLoginFailures(clientKey: string): void {
+    this.loginFailures.delete(clientKey);
   }
 
   private getStoredHash(): string {
@@ -72,6 +127,7 @@ export class AuthService {
   }
 
   createSession(): AuthSession {
+    this.pruneExpiredSessions();
     const id = randomBytes(32).toString("hex");
     const csrfToken = randomBytes(24).toString("hex");
     const session: AuthSession = {

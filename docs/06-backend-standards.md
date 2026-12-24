@@ -1,15 +1,16 @@
 # 后端开发规范
 
 > **技术栈**：Bun `1.5+`（兼容 Electron 内置 Node.js 22+）+ TypeScript `5.9` + Hono `5.0` + Drizzle ORM `0.45` + `node:sqlite` + Zod `3.25`  
-> **更新日期**：2026-12-23
+> **更新日期**：2026-12-24
 
 ---
 
 ## 1. 核心架构红线
 
-### 1.1 零原生插件门禁（Zero `.node` / `.wasm`）
-`apps/server` 必须可被 `bun build --compile` 交叉编译为 `linux-x64`、`linux-arm64`、`windows-x64` 零依赖单文件可执行程序：
-- **禁止**在 `apps/server` 或 `packages/shared` 中引入任何必需的 `.node` 原生模块或 `.wasm` 运行时二进制依赖（例如 `better-sqlite3`、`bcrypt`、`@earendil-works/pi-coding-agent` 等）。
+### 1.1 零 `.node` 插件门禁 + 受控 `.wasm` 白名单
+`apps/server` 必须可被 `bun build --compile` 交叉编译为 `linux-x64`、`linux-arm64`、`windows-x64` 单文件可执行程序：
+- **禁止**在 `apps/server` 或 `packages/shared` 中引入任何必需的 `.node` 原生模块（如 `better-sqlite3`、`bcrypt`）。
+- 跨平台 `.wasm` 仅允许 `scripts/build.ts` Gate 1 显式白名单中的依赖（`@earendil-works/pi-coding-agent` 所需的 `quickjs-wasi`、`@silvia-odwyer/photon-node`，以及未加载的可选语音依赖 `silk-wasm` 等），保持与 `AGENTS.md` 一致。
 - 优先使用 Bun/Node 内置能力与兼容层（`infra/runtime.ts`）：
   - SQLite -> `node:sqlite`（`DatabaseSync`）
   - 密码哈希 -> `Bun.password`（Argon2id，Electron Node 下使用 `node:crypto` `scrypt`）
@@ -31,7 +32,7 @@
 - **`service.ts`**：承载核心业务逻辑、数据库事务、引擎调度与事件总线发布，不直接依赖 Hono `Context`。
 
 ### 2.2 数据库与 Schema 规范
-- 表结构定义统一集中在 `apps/server/src/db/schema.ts`（Drizzle `sqliteTable`），并在 `apps/server/src/db/index.ts` 的 `bootstrapSchema()` 中同步维护幂等的 `CREATE TABLE IF NOT EXISTS` 语句，保证单文件二进制首次启动即可自动建表。
+- 表结构定义统一集中在 `apps/server/src/db/schema.ts`（Drizzle `sqliteTable`），并在 `apps/server/src/db/index.ts` 的 `INIT_SQL` 与基于 `PRAGMA user_version` 的 `DB_MIGRATIONS` 数组中同步维护幂等建表/升级脚本。
 - 所有时间字段统一采用 ISO-8601 UTC 字符串（`new Date().toISOString()`）。
 - 存在父子级联关系的表必须声明 `.references(() => parent.id, { onDelete: "cascade" })`。
 
@@ -44,9 +45,9 @@
 ## 3. 安全开发规范
 
 1. **默认安全监听**：服务端默认绑定 `127.0.0.1:8080`，仅当显式传入 `--host=0.0.0.0` 或 `HOST=0.0.0.0` 时对外网/局域网暴露。
-2. **路径穿越防护**：任何接收用户路径参数的接口或 AI 工具（`read` / `write` / `edit` / 文件读写 / 上传 / 删除 / 预览）**必须**调用 `resolveSafeProjectPath(projectRoot, userPath)`，拒绝越界访问项目目录外的文件。
-3. **凭据加密落盘**：API Key、MCP `env` 与 `headers` 必须经 `SecretCipher.encrypt()` 加密后入库；接口响应中只返回 `hasKey: boolean` 或 `secretRef`，严禁明文回传。
-4. **子进程生命周期管理**：所有通过 `Bun.spawn` 启动的命令（`bash` 工具、Git 命令、ACP 外部 Agent）必须绑定超时计时器与 `AbortSignal`，超时或中断时调用 `killProcessTree(pid)` 清理整棵进程树。
+2. **路径穿越防护**：任何接收用户路径参数的接口或文件服务（文件读写、上传、删除、预览、知识库、静态 SPA fallback）**必须**调用 `resolveSafeProjectPath(root, userPath)`（包含 `realpathSync` 符号链接逃逸校验）。
+3. **凭据加密落盘与 fail-closed**：API Key、MCP `env`/`headers` 及网关 Token 必须经 `SecretCipher.encrypt()` 加密后入库；接口响应中只返回 `hasKey: boolean` 或 `secretRef`。MCP 网关（`/mcp`）在密钥解密失败或未配置有效 Token 时必须 fail-closed 拒绝请求。
+4. **子进程生命周期管理**：所有通过 `spawnCompat` 启动的长生命周期外部命令（如 ACP Agent 与模型探测）在 Unix 下必须传入 `detached: true` 并绑定超时计时器与 `AbortSignal`，超时或中断时调用 `killProcessTree(pid)` 清理整棵进程树。
 
 ---
 
@@ -54,7 +55,7 @@
 
 ### 4.1 Pi SDK 引擎（`apps/server/src/engines/pi/`）
 - 在 `stream-bridge.ts` 中必须使用 `@earendil-works/pi-ai` 导出的 `getCurrentSystemPrompt` 与 `getCurrentTools` 解析 `TranscriptContext`，禁止手工遍历 `msg.tools`。
-- `pi-code` 模式保持与 Pi Coding Agent 一致的默认 4 工具（`read`、`bash`、`edit`、`write`）与结构化默认系统提示词（`system-prompt.ts`），后续如需扩展能力应通过 `Skills`、MCP 或显式追加 `<addendum>` 实现，避免破坏默认提示词基线。
+- `pi-code` 模式直接使用 `@earendil-works/pi-coding-agent` 原生 `createAgentSession`（默认 4 工具 `read`、`bash`、`edit`、`write` 与原生系统提示词），会话条目通过 `SqlitePiSessionStore` 写入 `pi_session_entries`，平台与 MCP 工具通过 `customTools` 注入。
 - 工具输出严格遵守头部/尾部截断上限（2000 行 / 50KB），防止大文件或长日志撑爆模型上下文。
 
 ### 4.2 ACP 外部 Agent 引擎（`apps/server/src/engines/acp/`）

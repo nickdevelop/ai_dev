@@ -1,8 +1,8 @@
 # 执行计划与实施进度文档
 
 > **项目**：`dev_platform` v2（Go -> Bun 全栈 TypeScript 架构迁移与体验对齐）  
-> **当前版本**：`2.0.0-alpha.1`（服务端/Web 端齐备，三平台单文件二进制构建就绪）  
-> **更新日期**：2026-12-22
+> **当前版本**：`2.0.0-alpha.3`（全栈能力齐备，完成 P0/P1 架构审查收敛治理）  
+> **更新日期**：2026-12-24
 
 ---
 
@@ -15,7 +15,7 @@
 | **Phase 2：双 AI 引擎与总线** | 内置 Pi SDK 引擎、外部 ACP 引擎（`opencode`/`agy`）、人机交互审批、统一 SSE Event Bus | ✅ 已完成 | ACP NDJSON 模型探测同步与执行闭环、单连接多频道 SSE 快照与推流通过 |
 | **Phase 3：工作台与工程能力** | 项目注册/文件树/全文检索/Monaco/Diff、Git 状态/提交/分支/Worktree、纯对话与分组 | ✅ 已完成 | 全套文件与 Git/Worktree API、纯对话与无头标签池保活打通 |
 | **Phase 4：UI 对齐、裁剪与打包** | 完整对齐重构前 v4 三栏 UI 与工作流；静态前端托管；三平台单文件交叉编译与发布包组装 | ✅ 已完成 | `linux-x64`、`linux-arm64`、`windows-x64` 独立发布包（二进制 + `web/dist`）就绪 |
-| **Phase 5：Pi Agent 深度对齐与稳定化** | 移除旧引擎设置、修复 Pi 工具下发、恢复 Pi 默认提示词与 4 工具、完善全套项目文档 | ✅ 已完成 | 6/6 端到端集成测试（59 项断言）通过；全套文档与 `AGENTS.md` 落地 |
+| **Phase 6：架构审查与 P0/P1 收敛** | 修复频道冲突、MCP fail-closed、路径与鉴权安全边界、进程组清理、内存 TTL、循环依赖、死资产清理、DB 版本迁移与文档对齐 | ✅ 已完成 | 拆分 `flow_runs` 频道；统一 `realpathSync` 路径守卫与 `session.csrfToken`；下线 `coder_plugins`/`messages_fts`/`/settings/engines*`；新增 `p0_p1_fixes.test.ts` 回归套件 |
 
 ---
 

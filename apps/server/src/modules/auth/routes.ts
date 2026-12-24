@@ -7,6 +7,15 @@ export const SESSION_COOKIE = "platform_session";
 export const CSRF_COOKIE = "platform_csrf";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const PREVIEW_PATH_RE = /^\/api\/projects\/\d+\/files\/preview\//;
+
+function getClientKey(c: Parameters<MiddlewareHandler>[0]): string {
+  const fwd = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+  if (fwd) return fwd;
+  const realIp = c.req.header("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  return "local";
+}
 
 function setAuthCookies(
   c: Parameters<MiddlewareHandler>[0],
@@ -87,6 +96,12 @@ export function createAuthRoutes(auth: AuthService): Hono {
   });
 
   app.post("/login", async (c) => {
+    const clientKey = getClientKey(c);
+    const limit = auth.checkLoginRateLimit(clientKey);
+    if (!limit.allowed) {
+      c.header("Retry-After", String(limit.retryAfterSec ?? 60));
+      return apiError(c, 429, "too_many_requests", "登录失败次数过多，请稍后再试");
+    }
     const body = await c.req.json<any>().catch(() => null);
     const password = typeof body?.password === "string" ? body.password : "";
     if (!password) {
@@ -94,8 +109,10 @@ export function createAuthRoutes(auth: AuthService): Hono {
     }
     const session = await auth.login(password);
     if (!session) {
+      auth.recordLoginFailure(clientKey);
       return apiError(c, 401, "invalid_credentials", "密码错误");
     }
+    auth.clearLoginFailures(clientKey);
     setAuthCookies(c, session.id, session.csrfToken, session.expiresAt);
     return c.json({
       authenticated: true,
@@ -135,7 +152,7 @@ export function createAuthMiddleware(auth: AuthService): MiddlewareHandler {
       path === "/api/auth/login" ||
       path === "/api/auth/setup" ||
       path === "/api/auth/logout" ||
-      path.includes("/files/preview/")
+      PREVIEW_PATH_RE.test(path)
     ) {
       return next();
     }
@@ -157,11 +174,14 @@ export function createAuthMiddleware(auth: AuthService): MiddlewareHandler {
       return apiError(c, 401, "unauthorized", "请先登录");
     }
 
-    // Double-submit CSRF check on mutating requests
+    // Session-bound CSRF check on mutating requests
     if (MUTATING.has(c.req.method.toUpperCase())) {
       const cookieCsrf = getCookie(c, CSRF_COOKIE);
       const headerCsrf = c.req.header("X-CSRF-Token");
-      if (!auth.verifyCsrf(cookieCsrf, headerCsrf)) {
+      if (
+        !auth.verifyCsrf(session.csrfToken, headerCsrf) ||
+        !auth.verifyCsrf(cookieCsrf, headerCsrf)
+      ) {
         return apiError(c, 403, "csrf_mismatch", "CSRF 校验失败，请刷新页面后重试");
       }
     }

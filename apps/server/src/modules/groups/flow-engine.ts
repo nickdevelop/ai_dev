@@ -197,7 +197,7 @@ export class FlowEngine {
     fetcher?: typeof fetch,
   ) {
     this.fetcher = fetcher ?? fetch;
-    this.bus.registerSnapshotProvider("tasks", (targetId) => {
+    this.bus.registerSnapshotProvider("flow_runs", (targetId) => {
       const runId = Number(targetId);
       if (!Number.isInteger(runId) || runId <= 0) return null;
       return this.getRun(runId);
@@ -271,7 +271,7 @@ export class FlowEngine {
   }
 
   private publish(runId: number, eventType: "chunk" | "message" | "status", payload: unknown): void {
-    this.bus.publish("tasks", String(runId), eventType, payload);
+    this.bus.publish("flow_runs", String(runId), eventType, payload);
   }
 
   private loadRunContext(taskId: number): {

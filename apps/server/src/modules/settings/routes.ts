@@ -1,10 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import {
-  coderPlugins,
   getAppConfig,
   sessionEvents,
   sessions,
@@ -28,43 +26,6 @@ const DEFAULT_QUICK_ASSISTANT = {
 const DEFAULT_PROMPT_POLISH = {
   enabled: false,
   modelId: 0,
-};
-
-const DEFAULT_ENGINES = {
-  steward: {
-    model: "",
-    maxSteps: 12,
-    enableThinking: true,
-    systemPrompt: "",
-    enablePlatformTools: false,
-    enabledTools: [],
-  },
-  coder: {
-    model: "",
-    maxSteps: 40,
-    subagentMaxSteps: 20,
-    permissionMode: "default",
-    systemPrompt: "",
-    injectPlatformDoc: true,
-    injectUserDoc: true,
-    injectProjectDoc: true,
-    enableSkills: true,
-    enabledTools: ["read", "write", "edit", "ls", "find", "grep", "bash", "ask_user"],
-  },
-  orchestrator: {
-    model: "",
-    maxSteps: 20,
-    timeoutSeconds: 300,
-    systemPrompt: "",
-    autoInjectRoles: false,
-    enabledTools: [],
-  },
-  core: {
-    fallbackModel: "",
-    enableDebugLog: false,
-    logRetentionDays: 14,
-    searchEngine: "default",
-  },
 };
 
 export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hono {
@@ -154,134 +115,6 @@ export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hon
       path: agentsMdPath,
       updatedAt,
     });
-  });
-
-  // @deprecated Legacy v1 engine settings & coder plugins endpoints (retained for backward compatibility; no runtime hooks execute them).
-  app.get("/engines", (c) => {
-    const stored = getAppConfig(appDb, "settings.engines", DEFAULT_ENGINES);
-    return c.json({
-      ...DEFAULT_ENGINES,
-      ...stored,
-      steward: { ...DEFAULT_ENGINES.steward, ...(stored.steward ?? {}) },
-      coder: { ...DEFAULT_ENGINES.coder, ...(stored.coder ?? {}) },
-      orchestrator: { ...DEFAULT_ENGINES.orchestrator, ...(stored.orchestrator ?? {}) },
-      core: { ...DEFAULT_ENGINES.core, ...(stored.core ?? {}) },
-    });
-  });
-
-  app.put("/engines", async (c) => {
-    const body = await c.req.json<any>().catch(() => null);
-    if (!body) return apiError(c, 400, "invalid_request");
-    const next = {
-      ...DEFAULT_ENGINES,
-      ...body,
-      updatedAt: new Date().toISOString(),
-    };
-    setAppConfig(appDb, "settings.engines", next);
-    return c.json(next);
-  });
-
-  // Coder plugins
-  app.get("/engines/coder/plugins", (c) => {
-    const rows = appDb.db.select().from(coderPlugins).all();
-    const plugins = rows.map((r) => {
-      let hooks: Record<string, unknown> = {};
-      try {
-        hooks = JSON.parse(r.hooksJson);
-      } catch {
-        hooks = {};
-      }
-      return {
-        id: r.id,
-        name: r.name,
-        description: r.description,
-        enabled: r.enabled,
-        ...hooks,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt,
-      };
-    });
-    return c.json({ plugins });
-  });
-
-  app.post("/engines/coder/plugins", async (c) => {
-    const body = await c.req.json<any>().catch(() => null);
-    if (!body?.name) return apiError(c, 400, "invalid_request", "插件名称不能为空");
-    const now = new Date().toISOString();
-    const id = `plg_${randomUUID().slice(0, 10)}`;
-    const hooks = {
-      beforeUserMessage: body.beforeUserMessage ?? null,
-      beforeToolCall: body.beforeToolCall ?? null,
-      afterToolCall: body.afterToolCall ?? null,
-      beforeTurnEnd: body.beforeTurnEnd ?? null,
-      beforeCompact: body.beforeCompact ?? null,
-    };
-    appDb.db
-      .insert(coderPlugins)
-      .values({
-        id,
-        name: String(body.name).trim(),
-        description: String(body.description ?? ""),
-        enabled: body.enabled ?? true,
-        hooksJson: JSON.stringify(hooks),
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
-    return c.json(
-      {
-        id,
-        name: String(body.name).trim(),
-        description: String(body.description ?? ""),
-        enabled: body.enabled ?? true,
-        ...hooks,
-        createdAt: now,
-        updatedAt: now,
-      },
-      201,
-    );
-  });
-
-  app.put("/engines/coder/plugins/:id", async (c) => {
-    const id = c.req.param("id");
-    const existing = appDb.db.select().from(coderPlugins).where(eq(coderPlugins.id, id)).get();
-    if (!existing) return apiError(c, 404, "not_found");
-    const body = await c.req.json<any>().catch(() => null);
-    if (!body) return apiError(c, 400, "invalid_request");
-    const now = new Date().toISOString();
-    const hooks = {
-      beforeUserMessage: body.beforeUserMessage ?? null,
-      beforeToolCall: body.beforeToolCall ?? null,
-      afterToolCall: body.afterToolCall ?? null,
-      beforeTurnEnd: body.beforeTurnEnd ?? null,
-      beforeCompact: body.beforeCompact ?? null,
-    };
-    appDb.db
-      .update(coderPlugins)
-      .set({
-        name: body.name ? String(body.name).trim() : existing.name,
-        description: body.description !== undefined ? String(body.description) : existing.description,
-        enabled: body.enabled !== undefined ? Boolean(body.enabled) : existing.enabled,
-        hooksJson: JSON.stringify(hooks),
-        updatedAt: now,
-      })
-      .where(eq(coderPlugins.id, id))
-      .run();
-    return c.json({
-      id,
-      name: body.name ? String(body.name).trim() : existing.name,
-      description: body.description !== undefined ? String(body.description) : existing.description,
-      enabled: body.enabled !== undefined ? Boolean(body.enabled) : existing.enabled,
-      ...hooks,
-      createdAt: existing.createdAt,
-      updatedAt: now,
-    });
-  });
-
-  app.delete("/engines/coder/plugins/:id", (c) => {
-    const id = c.req.param("id");
-    appDb.db.delete(coderPlugins).where(eq(coderPlugins.id, id)).run();
-    return c.body(null, 204);
   });
 
   // Embedded agent session data management

@@ -268,7 +268,12 @@ export function createProjectRoutes(svc: ProjectService): Hono {
     const verified = svc.verifyPreviewTicket(ticket, id);
     if (!verified) return apiError(c, 403, "unauthorized");
     const prefix = `/api/projects/${id}/files/preview/${ticket}/`;
-    const rawRel = decodeURIComponent(c.req.path.slice(prefix.length));
+    let rawRel: string;
+    try {
+      rawRel = decodeURIComponent(c.req.path.slice(prefix.length));
+    } catch {
+      return apiError(c, 400, "invalid_path", "Malformed URL encoding");
+    }
     try {
       const root = svc.resolveWorkspaceDir(id, verified.worktreeId || undefined);
       const full = resolveSafeProjectPath(root, rawRel);

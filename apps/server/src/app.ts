@@ -5,7 +5,8 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createAppDb, type AppDb } from "./db/index.ts";
 import { fileResponse, getRuntimeName, getRuntimeVersion } from "./infra/runtime.ts";
-import { InteractionCoordinator } from "./engines/acp/elicitation.ts";
+import { resolveSafeProjectPath } from "./infra/fs-guard.ts";
+import { InteractionCoordinator } from "./engines/elicitation.ts";
 import { PiEngine } from "./engines/pi/engine.ts";
 import { compressMiddleware } from "./infra/compress.ts";
 import { SecretCipher } from "./infra/crypto.ts";
@@ -125,7 +126,19 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   app.use(
     "/api/*",
     cors({
-      origin: (origin) => origin || "*",
+      origin: (origin, c) => {
+        if (!origin) return "";
+        try {
+          const parsed = new URL(origin);
+          const host = c.req.header("host");
+          if (host && parsed.host === host) {
+            return origin;
+          }
+        } catch {
+          return "";
+        }
+        return "";
+      },
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
       credentials: true,
@@ -177,14 +190,15 @@ export function createApp(options: CreateAppOptions): AppRuntime {
         return c.json({ code: "not_found", detail: "API endpoint not found" }, 404);
       }
       const cleanRel = reqPath.replace(/^\/+/, "");
-      const candidate = resolve(distRoot, cleanRel);
-      if (
-        cleanRel &&
-        candidate.startsWith(distRoot) &&
-        existsSync(candidate) &&
-        !statSync(candidate).isDirectory()
-      ) {
-        return fileResponse(candidate);
+      if (cleanRel) {
+        try {
+          const candidate = resolveSafeProjectPath(distRoot, cleanRel);
+          if (existsSync(candidate) && !statSync(candidate).isDirectory()) {
+            return fileResponse(candidate);
+          }
+        } catch {
+          return c.json({ code: "forbidden", detail: "Forbidden" }, 403);
+        }
       }
       return fileResponse(join(distRoot, "index.html"), "text/html; charset=utf-8");
     });

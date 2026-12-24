@@ -11,6 +11,7 @@ import {
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { eq } from "drizzle-orm";
 import YAML from "yaml";
+import { resolveSafeProjectPath } from "../../infra/fs-guard.ts";
 import { knowledgeBases, type AppDb } from "../../db/index.ts";
 import type { PlatformToolProvider } from "../mcp/service.ts";
 import type { ProjectService } from "../projects/service.ts";
@@ -195,21 +196,22 @@ export class KnowledgeService {
 
   private kbDir(slug: string): string {
     const clean = validateSlug(slug);
-    const target = resolve(this.rootDir, clean);
-    if (!target.startsWith(this.rootDir + sep) && target !== this.rootDir) {
+    try {
+      return resolveSafeProjectPath(this.rootDir, clean);
+    } catch {
       throw new Error("invalid_path");
     }
-    return target;
   }
 
   private resolveSafePath(slug: string, relPath: string): string {
     const baseDir = this.kbDir(slug);
     const norm = normalizeRelPath(relPath);
-    const abs = norm ? resolve(baseDir, norm) : baseDir;
-    if (abs !== baseDir && !abs.startsWith(baseDir + sep)) {
+    if (!norm) return baseDir;
+    try {
+      return resolveSafeProjectPath(baseDir, norm);
+    } catch {
       throw new Error("invalid_path");
     }
-    return abs;
   }
 
   private countDocs(dir: string): number {

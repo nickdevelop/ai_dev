@@ -36,13 +36,14 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
       return c.json(rpcError(null, -32000, "Platform MCP gateway is disabled"), 503);
     }
 
-    // Verify Bearer token when configured
-    if (cfg.token) {
-      const authHeader = c.req.header("Authorization") ?? "";
-      const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-      if (!token || !tokensEqual(token, cfg.token)) {
-        return c.json(rpcError(null, -32001, "Unauthorized MCP gateway token"), 401);
-      }
+    // Fail-closed: always require a valid configured Bearer token.
+    if (cfg.tokenError || !cfg.token) {
+      return c.json(rpcError(null, -32001, "MCP gateway authentication token is unavailable"), 503);
+    }
+    const authHeader = c.req.header("Authorization") ?? "";
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token || !tokensEqual(token, cfg.token)) {
+      return c.json(rpcError(null, -32001, "Unauthorized MCP gateway token"), 401);
     }
 
     if (c.req.method === "GET") {

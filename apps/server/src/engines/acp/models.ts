@@ -167,6 +167,7 @@ export async function probeAcpModels(
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
+    detached: process.platform !== "win32",
     env: { ...process.env },
   });
 

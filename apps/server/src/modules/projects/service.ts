@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { spawnCompat } from "../../infra/runtime.ts";
+import { guessContentType, spawnCompat } from "../../infra/runtime.ts";
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -77,40 +80,6 @@ async function runGit(cwd: string, args: string[]): Promise<{ code: number; stdo
   } catch (err) {
     return { code: 127, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
   }
-}
-
-function guessMimeType(filePath: string): string {
-  const ext = extname(filePath).toLowerCase();
-  const map: Record<string, string> = {
-    ".ts": "text/typescript",
-    ".tsx": "text/typescript",
-    ".js": "application/javascript",
-    ".jsx": "application/javascript",
-    ".mjs": "application/javascript",
-    ".json": "application/json",
-    ".md": "text/markdown",
-    ".html": "text/html",
-    ".htm": "text/html",
-    ".css": "text/css",
-    ".scss": "text/x-scss",
-    ".vue": "text/plain",
-    ".py": "text/x-python",
-    ".go": "text/x-go",
-    ".rs": "text/x-rust",
-    ".yaml": "text/yaml",
-    ".yml": "text/yaml",
-    ".xml": "application/xml",
-    ".svg": "image/svg+xml",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".pdf": "application/pdf",
-    ".txt": "text/plain",
-    ".sh": "text/x-shellscript",
-  };
-  return map[ext] ?? "application/octet-stream";
 }
 
 function isBinaryBuffer(buf: Uint8Array): boolean {
@@ -430,12 +399,24 @@ export class ProjectService {
       throw new Error("file_not_found");
     }
     const st = statSync(full);
-    const mimeType = guessMimeType(full);
+    const mimeType = guessContentType(full).split(";")[0]!;
     const maxBytes = 2 * 1024 * 1024;
     const truncated = st.size > maxBytes;
-    const buf = readFileSync(full);
-    const slice = truncated ? buf.subarray(0, maxBytes) : buf;
-    const binary = isBinaryBuffer(slice);
+    const toRead = Math.min(st.size, maxBytes);
+    const slice = Buffer.allocUnsafe(toRead);
+    const fd = openSync(full, "r");
+    let bytesRead = 0;
+    try {
+      while (bytesRead < toRead) {
+        const n = readSync(fd, slice, bytesRead, toRead - bytesRead, bytesRead);
+        if (n <= 0) break;
+        bytesRead += n;
+      }
+    } finally {
+      closeSync(fd);
+    }
+    const actual = bytesRead < toRead ? slice.subarray(0, bytesRead) : slice;
+    const binary = isBinaryBuffer(actual);
     if (binary) {
       return {
         path: relPath,
@@ -446,7 +427,7 @@ export class ProjectService {
         truncated: false,
       };
     }
-    const content = slice.toString("utf8");
+    const content = actual.toString("utf8");
     return {
       path: relPath,
       size: st.size,
@@ -475,11 +456,25 @@ export class ProjectService {
   }
 
   createPreviewTicket(projectId: number, worktreeId = 0): string {
+    const now = Date.now();
+    // Sweep expired tickets and bound map size
+    for (const [k, v] of this.previewTickets.entries()) {
+      if (now > v.expiresAt) this.previewTickets.delete(k);
+    }
+    if (this.previewTickets.size > 500) {
+      const overflow = this.previewTickets.size - 500;
+      let removed = 0;
+      for (const k of this.previewTickets.keys()) {
+        this.previewTickets.delete(k);
+        removed += 1;
+        if (removed >= overflow) break;
+      }
+    }
     const ticket = randomBytes(16).toString("hex");
     this.previewTickets.set(ticket, {
       projectId,
       worktreeId,
-      expiresAt: Date.now() + 60 * 60 * 1000,
+      expiresAt: now + 60 * 60 * 1000,
     });
     return ticket;
   }

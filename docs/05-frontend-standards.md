@@ -58,7 +58,8 @@ apps/web/src/
 - **样式作用域**：组件私有样式一律使用 `<style scoped>`；跨组件共享的布局样式沉淀到 `apps/web/src/shared/styles/`。
 
 ### 3.2 状态管理规范
-- 所有 Pinia Store 使用 Setup Store 风格（`defineStore('name', () => { ... })`）。
+- 所有 Pinia Store 历史代码主要采用 Options Store 风格（22/23），新增 Store（如 `bot.ts`）推荐优先使用 Setup Store 风格（`defineStore('name', () => { ... })`），避免无谓的全量重写。
+- 跨业务纯展示/轻交互组件（如 `BackendIcon.vue`、`BackendTag.vue`、`McpServerChecklist.vue`、`MermaidBlock.vue`、`PlantumlBlock.vue`）允许在 `shared/components/` 中只读消费对应基础 Store（`agents`、`mcp`、`settings`）；`shared/` 中的纯工具模块禁止反向依赖 `stores/`。
 - **无头状态保活**：多会话运行态、待审批交互（`interactions`）与标签池（`openTabs`）由 Store 驱动，不得依赖组件挂载状态来维持 SSE 订阅；会话离开 `openTabs` 时统一触发退订与缓存回收。
 - **草稿持久化**：用户在会话输入框的未发送内容与代码评论卡片统一通过 `useDraftsStore` 托管，切换项目或标签不丢内容。
 

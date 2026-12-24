@@ -236,17 +236,6 @@ CREATE TABLE IF NOT EXISTS prompts (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS coder_plugins (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  enabled INTEGER NOT NULL DEFAULT 1,
-  hooks_json TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-
 CREATE TABLE IF NOT EXISTS knowledge_bases (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
@@ -437,14 +426,66 @@ CREATE TABLE IF NOT EXISTS bot_channels (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-  entity_type UNINDEXED,
-  entity_id UNINDEXED,
-  content,
-  tokenize = 'unicode61'
-);
 `;
+
+interface DbMigration {
+  version: number;
+  name: string;
+  up: (raw: DatabaseSync) => void;
+}
+
+function getColumnNames(raw: DatabaseSync, table: string): Set<string> {
+  const rows = raw.prepare(`PRAGMA table_info(${table});`).all() as Array<{ name: string }>;
+  return new Set(rows.map((r) => r.name));
+}
+
+const DB_MIGRATIONS: DbMigration[] = [
+  {
+    version: 1,
+    name: "add_projects_system_columns",
+    up: (raw) => {
+      const cols = getColumnNames(raw, "projects");
+      if (!cols.has("is_system")) {
+        raw.exec("ALTER TABLE projects ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;");
+      }
+      if (!cols.has("system_key")) {
+        raw.exec("ALTER TABLE projects ADD COLUMN system_key TEXT NOT NULL DEFAULT '';");
+      }
+    },
+  },
+  {
+    version: 2,
+    name: "drop_legacy_unused_tables",
+    up: (raw) => {
+      raw.exec("DROP TABLE IF EXISTS coder_plugins;");
+      raw.exec("DROP TABLE IF EXISTS messages_fts;");
+    },
+  },
+];
+
+export const LATEST_SCHEMA_VERSION = DB_MIGRATIONS[DB_MIGRATIONS.length - 1]!.version;
+
+function runMigrations(raw: DatabaseSync): void {
+  const row = raw.prepare("PRAGMA user_version;").get() as { user_version: number } | undefined;
+  let current = Number(row?.user_version ?? 0);
+  for (const mig of DB_MIGRATIONS) {
+    if (mig.version <= current) continue;
+    raw.exec("BEGIN IMMEDIATE;");
+    try {
+      mig.up(raw);
+      raw.exec(`PRAGMA user_version = ${mig.version};`);
+      raw.exec("COMMIT;");
+      current = mig.version;
+    } catch (err) {
+      try {
+        raw.exec("ROLLBACK;");
+      } catch {
+        // ignore rollback error
+      }
+      throw new Error(`DB migration v${mig.version} (${mig.name}) failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
 
 export function createAppDb(dataDir: string): AppDb {
   mkdirSync(dataDir, { recursive: true });
@@ -459,17 +500,7 @@ export function createAppDb(dataDir: string): AppDb {
   raw.exec("PRAGMA foreign_keys = ON;");
   raw.exec("PRAGMA busy_timeout = 5000;");
   raw.exec(INIT_SQL);
-  // Safe additive column migrations for existing databases
-  for (const alterSql of [
-    "ALTER TABLE projects ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;",
-    "ALTER TABLE projects ADD COLUMN system_key TEXT NOT NULL DEFAULT '';",
-  ]) {
-    try {
-      raw.exec(alterSql);
-    } catch {
-      // Column already exists
-    }
-  }
+  runMigrations(raw);
 
   const wrapStmt = (sql: string) => {
     const stmt = raw.prepare(sql) as ReturnType<DatabaseSync["prepare"]> & {

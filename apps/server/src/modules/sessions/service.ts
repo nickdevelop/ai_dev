@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { projects, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
-import type { InteractionCoordinator } from "../../engines/acp/elicitation.ts";
-import { AcpHostManager } from "../../engines/acp/engine.ts";
+import type { InteractionCoordinator } from "../../engines/elicitation.ts";
+import { AcpHostManager } from "../../engines/acp/host.ts";
 import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
 import { discoverSkills } from "../../engines/pi/skills.ts";
 import {

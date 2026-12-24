@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -19,8 +19,19 @@ const MIME_MAP: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".jsx": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
+  ".ts": "text/typescript; charset=utf-8",
+  ".tsx": "text/typescript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
+  ".scss": "text/x-scss; charset=utf-8",
+  ".vue": "text/plain; charset=utf-8",
+  ".py": "text/x-python; charset=utf-8",
+  ".go": "text/x-go; charset=utf-8",
+  ".rs": "text/x-rust; charset=utf-8",
+  ".sh": "text/x-shellscript; charset=utf-8",
+  ".yaml": "text/yaml; charset=utf-8",
+  ".yml": "text/yaml; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -46,7 +57,7 @@ export function guessContentType(filePath: string): string {
 
 /**
  * Returns a Web Response backed by a local file, using Bun.file on Bun
- * and node:fs readFileSync on Node/Electron.
+ * and streaming node:fs createReadStream on Node/Electron (avoids loading large files into RAM).
  */
 export function fileResponse(filePath: string, contentType?: string, extraHeaders?: Record<string, string>): Response {
   const headers: Record<string, string> = {
@@ -60,11 +71,12 @@ export function fileResponse(filePath: string, contentType?: string, extraHeader
     }
     return new Response(file, { headers });
   }
-  const buf = readFileSync(filePath);
   if (!("Content-Length" in headers) && !("content-length" in headers)) {
-    headers["Content-Length"] = String(buf.byteLength);
+    const st = statSync(filePath);
+    headers["Content-Length"] = String(st.size);
   }
-  return new Response(buf, { headers });
+  const webStream = Readable.toWeb(createReadStream(filePath)) as unknown as BodyInit;
+  return new Response(webStream, { headers });
 }
 
 /**

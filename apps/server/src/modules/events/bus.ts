@@ -13,11 +13,16 @@ export type SnapshotProvider = (
   opts?: { projectId?: number; lastEventId?: number; extra?: unknown },
 ) => Promise<unknown> | unknown;
 
+const PENDING_CLIENT_TTL_MS = 60 * 1000;
+const MAX_PENDING_CLIENTS = 256;
+
 interface BusClient {
   busId: string;
   send: (chunk: string) => void;
   close: () => void;
   subscriptions: Set<string>;
+  connected: boolean;
+  createdAt: number;
 }
 
 function subKey(channel: string, targetId: string): string {
@@ -33,7 +38,30 @@ export class UnifiedEventBus {
     this.snapshotProviders.set(channel, provider);
   }
 
-  attach(busId: string, send: (chunk: string) => void, close: () => void): void {
+  private prunePendingClients(now = Date.now()): void {
+    let pendingCount = 0;
+    for (const [id, client] of this.clients.entries()) {
+      if (!client.connected) {
+        if (now - client.createdAt > PENDING_CLIENT_TTL_MS) {
+          this.clients.delete(id);
+        } else {
+          pendingCount += 1;
+        }
+      }
+    }
+    if (pendingCount > MAX_PENDING_CLIENTS) {
+      let toDrop = pendingCount - MAX_PENDING_CLIENTS;
+      for (const [id, client] of this.clients.entries()) {
+        if (!client.connected) {
+          this.clients.delete(id);
+          toDrop -= 1;
+          if (toDrop <= 0) break;
+        }
+      }
+    }
+  }
+
+  attach(busId: string, send: (chunk: string) => void, close: () => void): object {
     const existing = this.clients.get(busId);
     const subs = existing ? new Set(existing.subscriptions) : new Set<string>();
     if (existing) {
@@ -43,12 +71,33 @@ export class UnifiedEventBus {
         // ignore
       }
     }
-    this.clients.set(busId, { busId, send, close, subscriptions: subs });
+    const client: BusClient = {
+      busId,
+      send,
+      close,
+      subscriptions: subs,
+      connected: true,
+      createdAt: Date.now(),
+    };
+    this.clients.set(busId, client);
     this.writeRaw(busId, `event: ready\ndata: ${JSON.stringify({ busId })}\n\n`);
+    return client;
   }
 
-  detach(busId: string): void {
+  /**
+   * Detaches a client. When `clientRef` is provided, only removes the entry
+   * if it still matches that exact connection instance (prevents a late cancel
+   * from a superseded stream from evicting the newly attached client).
+   */
+  detach(busId: string, clientRef?: object): void {
+    const existing = this.clients.get(busId);
+    if (!existing) return;
+    if (clientRef && existing !== clientRef) return;
     this.clients.delete(busId);
+  }
+
+  getClientCount(): number {
+    return this.clients.size;
   }
 
   async subscribe(
@@ -57,6 +106,7 @@ export class UnifiedEventBus {
     targetId: string,
     opts?: { projectId?: number; lastEventId?: number; extra?: unknown },
   ): Promise<{ channel: string; targetId: string; snapshot?: unknown }> {
+    this.prunePendingClients();
     let client = this.clients.get(busId);
     if (!client) {
       // Allow pre-subscribing slightly before EventSource finishes opening
@@ -65,6 +115,8 @@ export class UnifiedEventBus {
         send: () => {},
         close: () => {},
         subscriptions: new Set<string>(),
+        connected: false,
+        createdAt: Date.now(),
       };
       this.clients.set(busId, client);
     }

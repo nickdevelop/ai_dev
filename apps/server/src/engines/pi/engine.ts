@@ -14,7 +14,7 @@ import type { BlobStore } from "../../db/blobs.ts";
 import type { AppDb } from "../../db/index.ts";
 import type { McpService } from "../../modules/mcp/service.ts";
 import type { ModelConfigService } from "../../modules/models/service.ts";
-import type { InteractionCoordinator } from "../acp/elicitation.ts";
+import type { InteractionCoordinator } from "../elicitation.ts";
 import { SqlitePiSessionStore } from "./session-store.ts";
 import { createProviderStreamFn } from "./stream-bridge.ts";
 

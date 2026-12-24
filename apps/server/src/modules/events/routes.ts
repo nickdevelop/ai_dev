@@ -12,6 +12,7 @@ export function createEventBusRoutes(bus: UnifiedEventBus): Hono {
     const encoder = new TextEncoder();
     let keepalive: ReturnType<typeof setInterval> | null = null;
     let closed = false;
+    let clientRef: object | undefined;
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -22,7 +23,7 @@ export function createEventBusRoutes(bus: UnifiedEventBus): Hono {
           } catch {
             closed = true;
             if (keepalive) clearInterval(keepalive);
-            bus.detach(uuid);
+            bus.detach(uuid, clientRef);
           }
         };
 
@@ -37,7 +38,7 @@ export function createEventBusRoutes(bus: UnifiedEventBus): Hono {
           }
         };
 
-        bus.attach(uuid, send, close);
+        clientRef = bus.attach(uuid, send, close);
 
         keepalive = setInterval(() => {
           send(": ping\n\n");
@@ -46,7 +47,7 @@ export function createEventBusRoutes(bus: UnifiedEventBus): Hono {
       cancel() {
         closed = true;
         if (keepalive) clearInterval(keepalive);
-        bus.detach(uuid);
+        bus.detach(uuid, clientRef);
       },
     });
 

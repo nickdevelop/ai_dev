@@ -3,12 +3,27 @@
 
 import {
   subscribeChatEventBus,
+  type Chat,
+  type ChatDelta,
+  type ChatMessage,
   type ChatSnapshot,
+  type ChatTurn,
 } from '../../api/chats'
 import type { StreamStatus } from './entry'
-import type { ChatStreamStore } from './useChatStream'
 import { unifiedEventBus } from '../events/UnifiedEventBusClient'
 import type { EventEnvelope } from '../../api/events'
+
+export interface ChatStreamStore {
+  streamStatus: Record<number, StreamStatus>
+  applySnapshot: (snapshot: ChatSnapshot) => void
+  // Callbacks carry the conversation id so a store can keep several
+  // conversations' state without relying on a global "active" pointer.
+  applyDelta: (chatId: number, delta: ChatDelta) => void
+  applyMessageUpdate: (chatId: number, message: ChatMessage) => void
+  applyConversation: (chat: Chat) => void
+  applyTurn: (chatId: number, turn: ChatTurn) => void
+  handleClosed: (chatId: number, reason: string) => void
+}
 
 export function getChatBusId(): string {
   return unifiedEventBus.getBusId()

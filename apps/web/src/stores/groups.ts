@@ -270,7 +270,7 @@ export const useGroupsStore = defineStore('groups', {
         }
       }
 
-      void unifiedEventBus.subscribe('tasks', runIdStr, handleFlowEvent)
+      void unifiedEventBus.subscribe('flow_runs', runIdStr, handleFlowEvent)
       const cleanupReconnect = unifiedEventBus.onReconnect(() => {
         if (this.activeRun && this.activeRun.id === runId) {
           void this.loadRunMessages(runId)
@@ -278,7 +278,7 @@ export const useGroupsStore = defineStore('groups', {
       })
 
       this.unsubEvents = () => {
-        void unifiedEventBus.unsubscribe('tasks', runIdStr, handleFlowEvent)
+        void unifiedEventBus.unsubscribe('flow_runs', runIdStr, handleFlowEvent)
         cleanupReconnect()
       }
     },

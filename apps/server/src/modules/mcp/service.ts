@@ -69,6 +69,7 @@ export interface McpServerInput {
 export interface GatewayAuthConfig {
   enabled: boolean;
   token: string;
+  tokenError?: boolean;
 }
 
 interface GatewayConfig {
@@ -181,7 +182,7 @@ export class McpService {
       autoSyncAgents: cfg.autoSyncAgents,
       gatewayUrl: `${baseUrl}/mcp`,
       tokenMasked: maskSecret(rawToken),
-      stdioBridgeCommand: `dev-platform mcp-bridge --url ${baseUrl}/mcp`,
+      stdioBridgeCommand: `curl -H "Authorization: Bearer <TOKEN>" ${baseUrl}/mcp`,
       servers,
       agents,
     };
@@ -202,15 +203,18 @@ export class McpService {
 
   getGatewayAuthConfig(): GatewayAuthConfig {
     const cfg = this.getGatewayConfig();
-    let token = "";
-    if (cfg.tokenEnc) {
-      try {
-        token = this.cipher.decrypt(cfg.tokenEnc);
-      } catch {
-        token = "";
-      }
+    if (!cfg.tokenEnc) {
+      return { enabled: cfg.enabled, token: "", tokenError: true };
     }
-    return { enabled: cfg.enabled, token };
+    try {
+      const token = this.cipher.decrypt(cfg.tokenEnc);
+      if (!token) {
+        return { enabled: cfg.enabled, token: "", tokenError: true };
+      }
+      return { enabled: cfg.enabled, token };
+    } catch {
+      return { enabled: cfg.enabled, token: "", tokenError: true };
+    }
   }
 
   rotateGatewayToken(): { token: string; tokenMasked: string } {
