@@ -644,16 +644,16 @@ async function handleLogoutClick() {
 }
 
 .primary-nav {
-  padding: 4px 8px 8px;
+  padding: 2px 8px 4px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
 
 .nav-item {
-  height: 32px;
+  height: 26px;
   padding: 0 10px;
   border: none;
   background: transparent;
@@ -716,10 +716,10 @@ async function handleLogoutClick() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 4px;
+  padding: 6px 4px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .nav-section {
@@ -791,7 +791,7 @@ async function handleLogoutClick() {
 .recent-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .proj-search-wrap {

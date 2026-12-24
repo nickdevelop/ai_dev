@@ -925,9 +925,12 @@ export class CodingSessionService {
       .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
       .get();
     if (!row) return null;
+    if (row.status === "active") {
+      return this.toDto(row);
+    }
     const updated = this.appDb.db
       .update(sessions)
-      .set({ status: "active", updatedAt: new Date().toISOString() })
+      .set({ status: "active" })
       .where(eq(sessions.id, sessionId))
       .returning()
       .get();
