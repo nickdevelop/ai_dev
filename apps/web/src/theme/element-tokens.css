@@ -826,11 +826,11 @@ html .el-dialog.settings-modal-dialog {
   padding: 0;
 }
 
-html .el-dialog.settings-modal-dialog .el-dialog__header {
+html .el-dialog.settings-modal-dialog > .el-dialog__header {
   display: none;
 }
 
-html .el-dialog.settings-modal-dialog .el-dialog__body {
+html .el-dialog.settings-modal-dialog > .el-dialog__body {
   flex: 1 1 auto;
   min-height: 0;
   padding: 0;

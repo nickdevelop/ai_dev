@@ -55,6 +55,7 @@ defineExpose({ close })
     v-model="visible"
     class="entity-dialog"
     :width="width"
+    append-to-body
     :close-on-click-modal="false"
     v-bind="$attrs"
     @closed="emit('cancel')"

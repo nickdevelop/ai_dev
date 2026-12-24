@@ -11,12 +11,10 @@ import { useModelsStore } from '../../stores/models'
 import {
   MODEL_API_OPTIONS,
   MODEL_THINKING_FORMAT_OPTIONS,
-  MODEL_THINKING_LEVEL_OPTIONS,
   type ModelApi,
   type ModelCompat,
   type ModelDto,
   type ModelInput,
-  type ModelThinkingLevel,
   type ModelType,
   type RemoteModel,
   type ServiceDto,
@@ -48,13 +46,6 @@ const route = useRoute()
 const router = useRouter()
 const models = useModelsStore()
 const { services, defaultThinkingLevel, loading: modelsLoading, error: modelsError } = storeToRefs(models)
-
-async function onGlobalThinkingDefaultChange(val: ModelThinkingLevel) {
-  const ok = await models.saveDefaults({ defaultThinkingLevel: val })
-  if (ok) {
-    ElMessage.success(`全局默认思考级别已设为「${formatThinkingLevelLabel(val)}」（pi-code 与 pi-chat 共用）`)
-  }
-}
 
 watch(modelsError, (message) => {
   if (message) ElMessage.error(message)
@@ -320,13 +311,22 @@ const modelForm = reactive<ModelInput & { modelId: string }>({
   enabled: true,
 })
 
-const advancedOpen = ref<string[]>([])
+const modelDialogTab = ref<'basic' | 'thinking'>('basic')
 const compatThinkingFormat = ref<'' | ThinkingFormat>('')
 const compatReasoningEffort = ref<'auto' | 'true' | 'false'>('auto')
 const compatMaxTokensField = ref<'' | 'max_tokens' | 'max_completion_tokens'>('')
 const enableXhigh = ref(false)
 const enableMax = ref(false)
 const thinkingLevelMapJson = ref('')
+
+watch(
+  () => modelForm.modelType,
+  (nextType) => {
+    if (nextType === 'embedding') {
+      modelDialogTab.value = 'basic'
+    }
+  },
+)
 
 const selectableDefaultLevels = computed(() => {
   const previewMap: ThinkingLevelMap = {}
@@ -345,7 +345,7 @@ const selectableDefaultLevels = computed(() => {
 })
 
 function resetAdvancedFields(model?: ModelDto) {
-  advancedOpen.value = []
+  modelDialogTab.value = 'basic'
   compatThinkingFormat.value = model?.compat?.thinkingFormat ?? ''
   compatReasoningEffort.value =
     model?.compat?.supportsReasoningEffort === true
@@ -474,7 +474,10 @@ async function submitModel() {
   if (savingModel.value) return
   if (addingServiceId.value === null && editingModelId.value === null) return
   const valid = await modelFormRef.value?.validate().catch(() => false)
-  if (!valid) return
+  if (!valid) {
+    modelDialogTab.value = 'basic'
+    return
+  }
 
   const isEmbedding = modelForm.modelType === 'embedding'
   let thinkingLevelMap: ThinkingLevelMap = {}
@@ -749,21 +752,6 @@ const emptyHint = computed(() => {
 
                 <template #filters>
                   <el-select
-                    :model-value="defaultThinkingLevel"
-                    class="list-page-filter"
-                    style="width: 170px"
-                    data-test="global-default-thinking-select"
-                    aria-label="全局默认思考级别（pi-code 与 pi-chat 共用）"
-                    @update:model-value="(val: ModelThinkingLevel) => onGlobalThinkingDefaultChange(val)"
-                  >
-                    <el-option
-                      v-for="opt in MODEL_THINKING_LEVEL_OPTIONS"
-                      :key="opt.value"
-                      :label="`默认思考: ${formatThinkingLevelLabel(opt.value)}`"
-                      :value="opt.value"
-                    />
-                  </el-select>
-                  <el-select
                     v-model="typeFilter"
                     class="list-page-filter"
                     data-test="model-type-filter"
@@ -1029,7 +1017,7 @@ const emptyHint = computed(() => {
     <EntityFormDialog
       v-if="modelVisible"
       :title="modelIsEditing ? '编辑模型参数' : '添加模型'"
-      subtitle="区分 LLM 对话模型与 Embedding 向量模型，并设置上下文与维度参数"
+      subtitle="区分 LLM 对话模型与 Embedding 向量模型，并配置思考与 OpenAI 兼容参数"
       :identifier="modelIsEditing ? editingModelId : null"
       :saving="savingModel"
       :width="720"
@@ -1038,6 +1026,32 @@ const emptyHint = computed(() => {
       @save="submitModel"
       @cancel="modelVisible = false"
     >
+      <div v-if="modelForm.modelType === 'llm'" class="model-dialog-tabs" role="tablist" aria-label="模型配置分组">
+        <button
+          type="button"
+          role="tab"
+          class="model-dialog-tab"
+          :class="{ active: modelDialogTab === 'basic' }"
+          :aria-selected="modelDialogTab === 'basic'"
+          data-test="model-dialog-tab-basic"
+          @click="modelDialogTab = 'basic'"
+        >
+          基础配置
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="model-dialog-tab"
+          :class="{ active: modelDialogTab === 'thinking' }"
+          :aria-selected="modelDialogTab === 'thinking'"
+          data-test="model-dialog-tab-thinking"
+          @click="modelDialogTab = 'thinking'"
+        >
+          思考与兼容
+          <span v-if="modelForm.reasoning" class="model-dialog-tab-dot" aria-hidden="true" />
+        </button>
+      </div>
+
       <el-form
         ref="modelFormRef"
         :model="modelForm"
@@ -1045,198 +1059,236 @@ const emptyHint = computed(() => {
         label-position="top"
         @submit.prevent="submitModel"
       >
-        <section class="entity-form-section">
-          <el-form-item label="模型类型">
-            <div class="w-full space-y-1">
-              <el-segmented
-                v-model="modelForm.modelType"
-                :options="MODEL_TYPE_OPTIONS"
-                data-test="segment-model-type"
-              />
-              <p class="entity-field-hint">
-                Embedding 模型仅用于后续记忆与知识库向量化，不会出现在对话或 Agent 的模型选择清单中。
-              </p>
+        <!-- Tab 1: Basic configuration -->
+        <div v-show="modelForm.modelType !== 'llm' || modelDialogTab === 'basic'">
+          <section class="entity-form-section">
+            <el-form-item label="模型类型">
+              <div class="w-full space-y-1">
+                <el-segmented
+                  v-model="modelForm.modelType"
+                  :options="MODEL_TYPE_OPTIONS"
+                  data-test="segment-model-type"
+                />
+                <p class="entity-field-hint">
+                  Embedding 模型仅用于后续记忆与知识库向量化，不会出现在对话或 Agent 的模型选择清单中。
+                </p>
+              </div>
+            </el-form-item>
+
+            <div class="entity-grid-2">
+              <el-form-item label="模型 ID" prop="modelId">
+                <el-input
+                  v-model="modelForm.modelId"
+                  class="entity-mono-input"
+                  placeholder="模型 ID（API 实际入参）"
+                  data-test="input-model-id"
+                />
+              </el-form-item>
+              <el-form-item label="友好名称" prop="name">
+                <el-input
+                  v-model="modelForm.name"
+                  maxlength="60"
+                  placeholder="界面展示名称"
+                  data-test="input-model-name"
+                />
+              </el-form-item>
             </div>
-          </el-form-item>
 
-          <div class="entity-grid-2">
-            <el-form-item label="模型 ID" prop="modelId">
-              <el-input
-                v-model="modelForm.modelId"
-                class="entity-mono-input"
-                placeholder="模型 ID（API 实际入参）"
-                data-test="input-model-id"
-              />
+            <el-form-item v-if="modelForm.modelType === 'llm'" label="模型能力支持">
+              <el-checkbox-group v-model="capabilityValues" data-test="check-model-capabilities">
+                <el-checkbox v-for="cap in CAPABILITIES" :key="cap.key" :value="cap.key">
+                  {{ cap.label }}
+                </el-checkbox>
+              </el-checkbox-group>
             </el-form-item>
-            <el-form-item label="友好名称" prop="name">
-              <el-input
-                v-model="modelForm.name"
-                maxlength="60"
-                placeholder="界面展示名称"
-                data-test="input-model-name"
-              />
-            </el-form-item>
-          </div>
+          </section>
 
-          <el-form-item v-if="modelForm.modelType === 'llm'" label="模型能力支持">
-            <el-checkbox-group v-model="capabilityValues" data-test="check-model-capabilities">
-              <el-checkbox v-for="cap in CAPABILITIES" :key="cap.key" :value="cap.key">
-                {{ cap.label }}
-              </el-checkbox>
-            </el-checkbox-group>
-          </el-form-item>
+          <section class="entity-form-section">
+            <div v-if="modelForm.modelType === 'llm'" class="entity-grid-2">
+              <el-form-item label="上下文 Token 限制">
+                <el-input-number
+                  v-model="modelForm.contextTokens"
+                  :min="0"
+                  :step="1024"
+                  :controls-position="'right'"
+                  class="w-full"
+                  data-test="input-model-context-tokens"
+                />
+              </el-form-item>
+              <el-form-item label="最大输出 Token 限制">
+                <el-input-number
+                  v-model="modelForm.outputTokens"
+                  :min="0"
+                  :step="256"
+                  :controls-position="'right'"
+                  class="w-full"
+                  data-test="input-model-output-tokens"
+                />
+              </el-form-item>
+            </div>
 
-          <div v-if="modelForm.modelType === 'llm'" class="entity-grid-2">
-            <el-form-item label="支持思考（reasoning）">
+            <div v-else class="entity-grid-2">
+              <el-form-item label="最大输入 Token 限制">
+                <el-input-number
+                  v-model="modelForm.contextTokens"
+                  :min="0"
+                  :step="512"
+                  :controls-position="'right'"
+                  class="w-full"
+                  data-test="input-model-context-tokens"
+                />
+              </el-form-item>
+              <el-form-item label="向量维度（可选）">
+                <div class="w-full space-y-1">
+                  <el-input-number
+                    v-model="modelForm.dimensions"
+                    :min="0"
+                    :step="128"
+                    :controls-position="'right'"
+                    class="w-full"
+                    data-test="input-model-dimensions"
+                  />
+                  <p class="entity-field-hint">填 0 表示使用模型默认维度；保存后点击「测试」可自动探测实际维度。</p>
+                </div>
+              </el-form-item>
+            </div>
+
+            <el-form-item class="mb-0">
               <div class="entity-switch-row w-full">
                 <div class="min-w-0">
-                  <div class="entity-switch-title">开启思考能力</div>
-                  <p class="entity-switch-desc">关闭时隐藏会话思考级别控件（对齐 pi-coding-agent 默认行为）。</p>
+                  <div class="entity-switch-title">启用此模型</div>
+                  <p class="entity-switch-desc">停用后模型保留配置，但不可被选用。</p>
+                </div>
+                <el-switch v-model="modelForm.enabled" data-test="switch-model-enabled" />
+              </div>
+            </el-form-item>
+          </section>
+        </div>
+
+        <!-- Tab 2: Thinking & protocol compatibility (LLM only) -->
+        <div v-show="modelForm.modelType === 'llm' && modelDialogTab === 'thinking'">
+          <section class="entity-form-section">
+            <div class="entity-section-head">
+              <h3 class="entity-section-title">思考能力</h3>
+              <p class="entity-section-desc">
+                对齐 pi-coding-agent 原生模型定义：关闭后会话与对话界面将自动隐藏思考级别控件。
+              </p>
+            </div>
+
+            <el-form-item>
+              <div class="entity-switch-row w-full">
+                <div class="min-w-0">
+                  <div class="entity-switch-title">支持思考（reasoning）</div>
+                  <p class="entity-switch-desc">开启后可配置默认思考级别、协议兼容格式与级别映射。</p>
                 </div>
                 <el-switch v-model="modelForm.reasoning" data-test="switch-model-reasoning" />
               </div>
             </el-form-item>
-            <el-form-item label="默认思考级别">
-              <el-select
-                v-model="modelForm.defaultThinkingLevel"
-                :disabled="!modelForm.reasoning"
-                class="w-full"
-                clearable
-                :placeholder="`跟随全局（当前: ${formatThinkingLevelLabel(defaultThinkingLevel)}）`"
-                data-test="select-model-default-thinking"
-              >
-                <el-option
-                  v-for="lvl in selectableDefaultLevels"
-                  :key="lvl"
-                  :label="`${formatThinkingLevelLabel(lvl)} (${lvl})`"
-                  :value="lvl"
-                />
-              </el-select>
-            </el-form-item>
-          </div>
 
-          <el-collapse v-if="modelForm.modelType === 'llm'" v-model="advancedOpen" class="mb-3">
-            <el-collapse-item title="高级 / 兼容选项（协议与 OpenAI 兼容参数）" name="advanced">
-              <div class="entity-grid-2">
-                <el-form-item label="协议类型（api）">
-                  <el-select v-model="modelForm.api" class="w-full" data-test="select-model-api">
-                    <el-option
-                      v-for="opt in MODEL_API_OPTIONS"
-                      :key="opt.value || 'auto'"
-                      :label="opt.label"
-                      :value="opt.value"
-                    />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="思考参数格式（compat.thinkingFormat）">
-                  <el-select
-                    v-model="compatThinkingFormat"
-                    class="w-full"
-                    data-test="select-model-thinking-format"
-                  >
-                    <el-option
-                      v-for="opt in MODEL_THINKING_FORMAT_OPTIONS"
-                      :key="opt.value || 'auto'"
-                      :label="opt.label"
-                      :value="opt.value"
-                    />
-                  </el-select>
-                </el-form-item>
-              </div>
-              <div class="entity-grid-2">
-                <el-form-item label="supportsReasoningEffort">
-                  <el-select v-model="compatReasoningEffort" class="w-full">
-                    <el-option label="自动探测 (auto)" value="auto" />
-                    <el-option label="支持 (true)" value="true" />
-                    <el-option label="不支持 (false)" value="false" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="maxTokensField">
-                  <el-select v-model="compatMaxTokensField" class="w-full">
-                    <el-option label="自动探测 (auto)" value="" />
-                    <el-option label="max_tokens" value="max_tokens" />
-                    <el-option label="max_completion_tokens" value="max_completion_tokens" />
-                  </el-select>
-                </el-form-item>
-              </div>
-              <el-form-item label="扩展思考级别（thinkingLevelMap 快捷开关）">
-                <div class="flex items-center gap-4">
-                  <el-checkbox v-model="enableXhigh" :disabled="!modelForm.reasoning">启用 xhigh</el-checkbox>
-                  <el-checkbox v-model="enableMax" :disabled="!modelForm.reasoning">启用 max</el-checkbox>
-                </div>
-              </el-form-item>
-              <el-form-item label="thinkingLevelMap（可选 JSON，支持 null 禁用档位或映射厂商值）">
-                <el-input
-                  v-model="thinkingLevelMapJson"
-                  type="textarea"
-                  :rows="3"
-                  class="entity-mono-input"
-                  placeholder='{"minimal": null, "high": "high"}'
-                  data-test="input-model-thinking-level-map"
-                />
-              </el-form-item>
-            </el-collapse-item>
-          </el-collapse>
-
-          <div v-if="modelForm.modelType === 'llm'" class="entity-grid-2">
-            <el-form-item label="上下文 Token 限制">
-              <el-input-number
-                v-model="modelForm.contextTokens"
-                :min="0"
-                :step="1024"
-                :controls-position="'right'"
-                class="w-full"
-                data-test="input-model-context-tokens"
-              />
-            </el-form-item>
-            <el-form-item label="最大输出 Token 限制">
-              <el-input-number
-                v-model="modelForm.outputTokens"
-                :min="0"
-                :step="256"
-                :controls-position="'right'"
-                class="w-full"
-                data-test="input-model-output-tokens"
-              />
-            </el-form-item>
-          </div>
-
-          <div v-else class="entity-grid-2">
-            <el-form-item label="最大输入 Token 限制">
-              <el-input-number
-                v-model="modelForm.contextTokens"
-                :min="0"
-                :step="512"
-                :controls-position="'right'"
-                class="w-full"
-                data-test="input-model-context-tokens"
-              />
-            </el-form-item>
-            <el-form-item label="向量维度（可选）">
+            <el-form-item label="单模型默认思考级别">
               <div class="w-full space-y-1">
-                <el-input-number
-                  v-model="modelForm.dimensions"
-                  :min="0"
-                  :step="128"
-                  :controls-position="'right'"
+                <el-select
+                  v-model="modelForm.defaultThinkingLevel"
+                  :disabled="!modelForm.reasoning"
                   class="w-full"
-                  data-test="input-model-dimensions"
-                />
-                <p class="entity-field-hint">填 0 表示使用模型默认维度；保存后点击「测试」可自动探测实际维度。</p>
+                  clearable
+                  :placeholder="`跟随全局默认（当前: ${formatThinkingLevelLabel(defaultThinkingLevel)}）`"
+                  data-test="select-model-default-thinking"
+                >
+                  <el-option
+                    v-for="lvl in selectableDefaultLevels"
+                    :key="lvl"
+                    :label="`${formatThinkingLevelLabel(lvl)} (${lvl})`"
+                    :value="lvl"
+                  />
+                </el-select>
+                <p class="entity-field-hint">
+                  留空时继承「Agent 配置 → 内置助手 (Pi)」中的全局默认思考级别。
+                </p>
               </div>
             </el-form-item>
-          </div>
+          </section>
 
-          <el-form-item>
-            <div class="entity-switch-row">
-              <div class="min-w-0">
-                <div class="entity-switch-title">启用此模型</div>
-                <p class="entity-switch-desc">停用后模型保留配置，但不可被选用。</p>
-              </div>
-              <el-switch v-model="modelForm.enabled" data-test="switch-model-enabled" />
+          <section class="entity-form-section">
+            <div class="entity-section-head">
+              <h3 class="entity-section-title">协议与兼容参数</h3>
+              <p class="entity-section-desc">
+                自定义 OpenAI 兼容网关/中转站无法靠域名自动识别时，可显式指定思考参数格式。
+              </p>
             </div>
-          </el-form-item>
-        </section>
+
+            <div class="entity-grid-2">
+              <el-form-item label="协议类型（api）">
+                <el-select v-model="modelForm.api" class="w-full" data-test="select-model-api">
+                  <el-option
+                    v-for="opt in MODEL_API_OPTIONS"
+                    :key="opt.value || 'auto'"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="思考参数格式（compat.thinkingFormat）">
+                <el-select
+                  v-model="compatThinkingFormat"
+                  class="w-full"
+                  data-test="select-model-thinking-format"
+                >
+                  <el-option
+                    v-for="opt in MODEL_THINKING_FORMAT_OPTIONS"
+                    :key="opt.value || 'auto'"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+              </el-form-item>
+            </div>
+
+            <div class="entity-grid-2">
+              <el-form-item label="supportsReasoningEffort">
+                <el-select v-model="compatReasoningEffort" class="w-full">
+                  <el-option label="自动探测 (auto)" value="auto" />
+                  <el-option label="支持 (true)" value="true" />
+                  <el-option label="不支持 (false)" value="false" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="maxTokensField">
+                <el-select v-model="compatMaxTokensField" class="w-full">
+                  <el-option label="自动探测 (auto)" value="" />
+                  <el-option label="max_tokens" value="max_tokens" />
+                  <el-option label="max_completion_tokens" value="max_completion_tokens" />
+                </el-select>
+              </el-form-item>
+            </div>
+          </section>
+
+          <section class="entity-form-section">
+            <div class="entity-section-head">
+              <h3 class="entity-section-title">思考级别映射（thinkingLevelMap）</h3>
+              <p class="entity-section-desc">
+                可选开启 xhigh / max，或通过 JSON 将某档位映射为厂商值 / 设为 null 禁用。
+              </p>
+            </div>
+
+            <el-form-item label="扩展级别快捷开关">
+              <div class="flex items-center gap-4">
+                <el-checkbox v-model="enableXhigh" :disabled="!modelForm.reasoning">启用 xhigh</el-checkbox>
+                <el-checkbox v-model="enableMax" :disabled="!modelForm.reasoning">启用 max</el-checkbox>
+              </div>
+            </el-form-item>
+
+            <el-form-item label="自定义 JSON 映射（可选）" class="mb-0">
+              <el-input
+                v-model="thinkingLevelMapJson"
+                type="textarea"
+                :rows="3"
+                class="entity-mono-input"
+                placeholder='{"minimal": null, "high": "high"}'
+                data-test="input-model-thinking-level-map"
+              />
+            </el-form-item>
+          </section>
+        </div>
       </el-form>
     </EntityFormDialog>
   </div>
@@ -1254,6 +1306,51 @@ const emptyHint = computed(() => {
   flex-direction: column;
   overflow: hidden;
   background: var(--color-bg);
+}
+
+.model-dialog-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) + 1px);
+  background: var(--color-surface-muted);
+}
+
+.model-dialog-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-size-12);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.model-dialog-tab:hover {
+  color: var(--color-text);
+}
+
+.model-dialog-tab.active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+
+.model-dialog-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
 }
 
 .path-code {

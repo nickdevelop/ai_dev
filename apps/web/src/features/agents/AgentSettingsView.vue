@@ -15,6 +15,9 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useSettingsStore } from '../../stores/settings'
 import { useAgentsStore } from '../../stores/agents'
+import { useModelsStore } from '../../stores/models'
+import { MODEL_THINKING_LEVEL_OPTIONS, type ModelThinkingLevel } from '../../api/models'
+import { formatThinkingLevelLabel } from '../../shared/utils/thinkingLevels'
 import { describeApiError } from '../../api/client'
 import {
   listAgentBackendModels,
@@ -43,7 +46,28 @@ const props = withDefaults(
 const route = useRoute()
 const settings = useSettingsStore()
 const agents = useAgentsStore()
+const modelsStore = useModelsStore()
 const pathInputs = reactive<Record<string, string>>({})
+const savingDefaultThinking = ref(false)
+
+async function onDefaultThinkingChange(level: ModelThinkingLevel) {
+  if (savingDefaultThinking.value) return
+  savingDefaultThinking.value = true
+  try {
+    const ok = await modelsStore.saveDefaults({ defaultThinkingLevel: level })
+    if (ok) {
+      ElMessage.success(`全局默认思考级别已设为「${formatThinkingLevelLabel(level)}」（pi-code 与 pi-chat 共用）`)
+    } else if (modelsStore.error) {
+      ElMessage.error(modelsStore.error)
+    }
+  } finally {
+    savingDefaultThinking.value = false
+  }
+}
+
+onMounted(() => {
+  void modelsStore.loadDefaults()
+})
 
 // Active section comes from prop or route param (`general` or a backend ID).
 const selectedBackend = computed<string>(() => {
@@ -657,6 +681,35 @@ function runDiagnostics() {
               </el-select>
             </label>
             <span class="text-platform-text-muted text-2xs">自下一轮对话开始生效</span>
+          </div>
+
+          <!-- Global default thinking level (builtin Pi SDK: shared by pi-code and pi-chat) -->
+          <div
+            v-if="agent.backend === 'builtin'"
+            class="thinking-default-row flex items-center gap-3 flex-wrap text-xs text-platform-text-muted py-1 border-t border-platform-border/40"
+            data-test="agent-builtin-default-thinking"
+          >
+            <label class="inline-flex items-center gap-2">
+              <span class="font-medium text-platform-text">默认思考级别:</span>
+              <el-select
+                size="small"
+                class="w-44"
+                :loading="savingDefaultThinking"
+                data-test="global-default-thinking-select"
+                :model-value="modelsStore.defaultThinkingLevel"
+                @change="(level: ModelThinkingLevel) => onDefaultThinkingChange(level)"
+              >
+                <el-option
+                  v-for="opt in MODEL_THINKING_LEVEL_OPTIONS"
+                  :key="opt.value"
+                  :label="`${formatThinkingLevelLabel(opt.value)} (${opt.value})`"
+                  :value="opt.value"
+                />
+              </el-select>
+            </label>
+            <span class="text-platform-text-muted text-2xs">
+              pi-code 与 pi-chat 共用的全局默认值；单模型配置或会话内切换可覆盖此项
+            </span>
           </div>
 
           <!-- History source mode (backends with selectable history readers) -->
