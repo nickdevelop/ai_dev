@@ -413,8 +413,12 @@ export const useSessionsStore = defineStore('sessions', {
     ) {
       try {
         const result = await createProjectSession(projectId, body)
-        const created = result.session
-        this.sessions = [...this.sessions, created]
+        const created = result?.session ?? null
+        // A create response without a session (an empty or truncated 2xx body
+        // parses to null in the API client) must never enter the session index:
+        // a null entry crashes every derived getter (runningSessionIds,
+        // sessionById, modelFor) and the whole workbench view.
+        if (created) this.sessions = [...this.sessions, created]
         this.revision++
         this.error = ''
         this.errorCode = ''
@@ -1226,14 +1230,21 @@ export const useSessionsStore = defineStore('sessions', {
     async continueSession(projectId: number, sessionId: string) {
       try {
         const updated = await continueProjectSession(projectId, sessionId)
-        if (updated?.turn) {
-          this.sessionTurns[sessionId] = updated.turn
-        }
-        this.sessions = this.sessions.map((entry) => (entry.id === sessionId ? updated : entry))
-        for (const pId in this.sessionsByProject) {
-          this.sessionsByProject[pId] = this.sessionsByProject[pId].map((entry) =>
-            entry.id === sessionId ? updated : entry,
-          )
+        // The response replaces the list entry, so it must be trusted like any
+        // other server DTO: a null/undefined payload (an empty or truncated
+        // 2xx body — e.g. a request cut mid-flight by a local service restart)
+        // must keep the last good entry instead of injecting null into the
+        // session index and crashing every derived getter.
+        if (updated) {
+          if (updated.turn) {
+            this.sessionTurns[sessionId] = updated.turn
+          }
+          this.sessions = this.sessions.map((entry) => (entry.id === sessionId ? updated : entry))
+          for (const pId in this.sessionsByProject) {
+            this.sessionsByProject[pId] = this.sessionsByProject[pId].map((entry) =>
+              entry.id === sessionId ? updated : entry,
+            )
+          }
         }
         this.error = ''
         this.errorCode = ''
@@ -1261,9 +1272,11 @@ export const useSessionsStore = defineStore('sessions', {
     async interrupt(projectId: number, sessionId: string) {
       try {
         const interrupted = await interruptProjectSession(projectId, sessionId)
-        this.sessions = this.sessions.map((entry) =>
-          entry.id === sessionId ? keepSettledTurn(entry, interrupted) : entry,
-        )
+        if (interrupted) {
+          this.sessions = this.sessions.map((entry) =>
+            entry.id === sessionId ? keepSettledTurn(entry, interrupted) : entry,
+          )
+        }
         this.error = ''
         return interrupted
       } catch (error) {
@@ -1279,7 +1292,9 @@ export const useSessionsStore = defineStore('sessions', {
     async stopSession(projectId: number, sessionId: string) {
       try {
         const stopped = await stopProjectSession(projectId, sessionId)
-        this.sessions = this.sessions.map((entry) => (entry.id === sessionId ? stopped : entry))
+        if (stopped) {
+          this.sessions = this.sessions.map((entry) => (entry.id === sessionId ? stopped : entry))
+        }
         this.error = ''
         return stopped
       } catch (error) {
