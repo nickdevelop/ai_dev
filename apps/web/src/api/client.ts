@@ -111,6 +111,7 @@ async function ensureCSRFToken(): Promise<string> {
 interface ExchangeResult {
   status: number
   payload: unknown
+  parseError?: boolean
 }
 
 function exchangeXHR(
@@ -146,17 +147,20 @@ function exchangeXHR(
     }
 
     xhr.onload = () => {
-      if (xhr.status === 204) {
-        resolve({ status: 204, payload: undefined })
+      if (xhr.status === 204 || xhr.status === 205) {
+        resolve({ status: xhr.status, payload: undefined })
         return
       }
       let payload: unknown = null
+      let parseError = false
       try {
         payload = JSON.parse(xhr.responseText)
       } catch {
-        // A non-JSON body carries no error code; report it as unknown.
+        // A non-JSON or truncated body carries no error code; flag it so
+        // unwrap() never hands null to callers as a successful 2xx DTO.
+        parseError = true
       }
-      resolve({ status: xhr.status, payload })
+      resolve({ status: xhr.status, payload, parseError })
     }
 
     xhr.onerror = () => {
@@ -196,17 +200,20 @@ async function exchange(
     body: isFormData ? (body as FormData) : body !== undefined ? JSON.stringify(body) : undefined,
   })
 
-  if (response.status === 204) {
-    return { status: 204, payload: undefined }
+  if (response.status === 204 || response.status === 205) {
+    return { status: response.status, payload: undefined }
   }
 
   let payload: unknown = null
+  let parseError = false
   try {
     payload = await response.json()
   } catch {
-    // A non-JSON body carries no error code; report it as unknown.
+    // A non-JSON or truncated body carries no error code; flag it so
+    // unwrap() never hands null to callers as a successful 2xx DTO.
+    parseError = true
   }
-  return { status: response.status, payload }
+  return { status: response.status, payload, parseError }
 }
 
 interface StructuredErrorPayload {
@@ -285,6 +292,9 @@ function unwrap<T>(result: ExchangeResult, options: SendOptions): T {
   }
 
   if (status >= 200 && status < 300) {
+    if (result.parseError) {
+      throw new ApiError(status, 'invalid_response')
+    }
     return payload as T
   }
 
@@ -457,6 +467,7 @@ const errorMessages: Record<string, string> = {
   permission_expired: '该工具确认请求已过期（对方已处理或超时），列表已刷新。',
   form_expired: '该提问已过期（对方已处理或超时），列表已刷新。',
   server_error: '服务内部错误。',
+  invalid_response: '服务端返回数据不完整或格式异常，请重试。',
   unknown_error: '发生未知错误。',
 }
 

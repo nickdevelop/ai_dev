@@ -418,10 +418,12 @@ export const useSessionsStore = defineStore('sessions', {
         // parses to null in the API client) must never enter the session index:
         // a null entry crashes every derived getter (runningSessionIds,
         // sessionById, modelFor) and the whole workbench view.
-        if (created) this.sessions = [...this.sessions, created]
-        this.revision++
-        this.error = ''
-        this.errorCode = ''
+        if (created) {
+          this.sessions = [...this.sessions, created]
+          this.revision++
+          this.error = ''
+          this.errorCode = ''
+        }
         // The model chosen on the new-session form is the session's starting
         // model: remember it so the composer shows it before the agent's first
         // reply supplies a per-message model.
@@ -1245,9 +1247,9 @@ export const useSessionsStore = defineStore('sessions', {
               entry.id === sessionId ? updated : entry,
             )
           }
+          this.error = ''
+          this.errorCode = ''
         }
-        this.error = ''
-        this.errorCode = ''
         return updated
       } catch (error) {
         if (error instanceof UnauthorizedError) return null
@@ -1276,8 +1278,8 @@ export const useSessionsStore = defineStore('sessions', {
           this.sessions = this.sessions.map((entry) =>
             entry.id === sessionId ? keepSettledTurn(entry, interrupted) : entry,
           )
+          this.error = ''
         }
-        this.error = ''
         return interrupted
       } catch (error) {
         if (error instanceof UnauthorizedError) return null
@@ -1294,8 +1296,8 @@ export const useSessionsStore = defineStore('sessions', {
         const stopped = await stopProjectSession(projectId, sessionId)
         if (stopped) {
           this.sessions = this.sessions.map((entry) => (entry.id === sessionId ? stopped : entry))
+          this.error = ''
         }
-        this.error = ''
         return stopped
       } catch (error) {
         if (error instanceof UnauthorizedError) return null

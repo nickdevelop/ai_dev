@@ -276,6 +276,21 @@ export class ConnectionProxy {
           targetRes.on('error', cleanup)
           this.activeConnections.add(entry)
         }
+        // If the backend dies or drops mid-response after headers were sent,
+        // tear down the downstream socket so fetch() surfaces a network error
+        // instead of resolving a truncated/empty 200 OK body.
+        const abortDownstream = (err?: Error) => {
+          if (!res.writableEnded && !res.destroyed) {
+            res.destroy(err)
+          }
+        }
+        targetRes.on('error', abortDownstream)
+        targetRes.on('aborted', () => abortDownstream(new Error('Upstream response aborted')))
+        targetRes.on('close', () => {
+          if (!targetRes.complete && !res.writableEnded && !res.destroyed) {
+            abortDownstream(new Error('Upstream response closed prematurely'))
+          }
+        })
         targetRes.pipe(res)
       },
     )
