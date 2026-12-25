@@ -69,8 +69,9 @@ export function createProjectSessionsRoutes(
     if (!projectId) return apiError(c, 400, "invalid_id");
     const sessionId = c.req.param("sessionId");
     const limit = Number(c.req.query("limit")) || undefined;
+    const before = c.req.query("before") || undefined;
     try {
-      return c.json(svc.getHistory(projectId, sessionId, { limit }));
+      return c.json(svc.getHistory(projectId, sessionId, { limit, before }));
     } catch {
       return apiError(c, 404, "not_found");
     }
@@ -109,13 +110,14 @@ export function createProjectSessionsRoutes(
     const projectId = parseId(c.req.param("id"));
     if (!projectId) return apiError(c, 400, "invalid_id");
     const limit = Number(c.req.query("limit")) || undefined;
+    const before = c.req.query("before") || undefined;
     try {
       return c.json(
         svc.getChildSessionHistory(
           projectId,
           c.req.param("sessionId"),
           c.req.param("childId"),
-          { limit },
+          { limit, before },
         ),
       );
     } catch {

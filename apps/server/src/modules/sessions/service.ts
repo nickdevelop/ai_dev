@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, lt } from "drizzle-orm";
 import { agentRoles, projects, prompts, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
 import type { InteractionCoordinator } from "../../engines/elicitation.ts";
@@ -574,7 +574,7 @@ export class CodingSessionService {
     projectId: number,
     parentSessionId: string,
     childId: string,
-    opts?: { limit?: number },
+    opts?: { limit?: number; before?: string },
   ) {
     const child = this.appDb.db
       .select()
@@ -938,7 +938,11 @@ export class CodingSessionService {
     });
   }
 
-  getHistory(projectId: number, sessionId: string, opts?: { limit?: number }) {
+  getHistory(
+    projectId: number,
+    sessionId: string,
+    opts?: { limit?: number; before?: string },
+  ) {
     const row = this.appDb.db
       .select()
       .from(sessions)
@@ -946,10 +950,23 @@ export class CodingSessionService {
       .get();
     if (!row) throw new Error("not_found");
 
+    const conditions = [eq(sessionEvents.sessionId, sessionId)];
+    const rawBefore = opts?.before?.trim();
+    if (rawBefore) {
+      if (!/^\d+$/.test(rawBefore)) {
+        return { events: [] as NormalizedEvent[], truncated: false, hasMore: false };
+      }
+      const beforeSeq = Number(rawBefore);
+      if (!Number.isSafeInteger(beforeSeq) || beforeSeq <= 0) {
+        return { events: [] as NormalizedEvent[], truncated: false, hasMore: false };
+      }
+      conditions.push(lt(sessionEvents.sequence, beforeSeq));
+    }
+
     const evRows = this.appDb.db
       .select()
       .from(sessionEvents)
-      .where(eq(sessionEvents.sessionId, sessionId))
+      .where(and(...conditions))
       .orderBy(asc(sessionEvents.sequence))
       .all();
 
@@ -965,13 +982,17 @@ export class CodingSessionService {
 
     let truncated = false;
     let hasMore = false;
+    let nextCursor: string | undefined;
     if (opts?.limit && opts.limit > 0 && events.length > opts.limit) {
       events = events.slice(-opts.limit);
       truncated = true;
       hasMore = true;
+      nextCursor = events.length > 0 ? String(events[0]!.sequence) : undefined;
     }
 
-    return { events, truncated, hasMore };
+    return nextCursor
+      ? { events, truncated, hasMore, nextCursor }
+      : { events, truncated, hasMore };
   }
 
   private loadPiHistory(sessionId: string): PiHistoryMessage[] {

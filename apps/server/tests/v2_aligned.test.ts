@@ -1862,4 +1862,121 @@ rl.on("line", (line) => {
       upgraded.close();
     }
   });
+
+  test("20. Session history supports before cursor pagination and returns nextCursor", async () => {
+    const pageDataDir = join(tmpDir, "hist_page_data");
+    const pageProjDir = join(tmpDir, "hist_page_proj");
+    mkdirSync(pageProjDir, { recursive: true });
+    writeFileSync(join(pageProjDir, "README.md"), "# History Pagination Test\n");
+
+    const pageRuntime = createApp({
+      dataDir: pageDataDir,
+      adminPassword: "page-password-123",
+      webDistDir,
+      customStreamFn: makeMockStreamFn("ok"),
+    });
+    try {
+      const loginRes = await pageRuntime.app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "page-password-123" }),
+      });
+      expect(loginRes.status).toBe(200);
+      const cookies = loginRes.headers.getSetCookie?.() ?? [];
+      const cookieHeader = cookies.length > 0
+        ? cookies.map((c) => c.split(";")[0]).join("; ")
+        : (loginRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      const csrf = ((await loginRes.json()) as { csrfToken?: string }).csrfToken ?? "";
+      const req = (path: string, init: RequestInit = {}) =>
+        pageRuntime.app.request(path, {
+          ...init,
+          headers: {
+            Cookie: cookieHeader,
+            "X-CSRF-Token": csrf,
+            ...(init.headers as Record<string, string> | undefined),
+          },
+        });
+
+      const projRes = await req("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "PageProj", path: pageProjDir }),
+      });
+      expect(projRes.status).toBe(201);
+      const projId = ((await projRes.json()) as { id: number }).id;
+
+      const sessRes = await req(`/api/projects/${projId}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backend: "builtin" }),
+      });
+      expect(sessRes.status).toBe(201);
+      const sessionId = ((await sessRes.json()) as { session: { id: string } }).session.id;
+
+      // Seed 5 sequential events (seq 1..5)
+      const insertStmt = pageRuntime.appDb.sqlite.query(
+        "INSERT INTO session_events (session_id, sequence, type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
+      );
+      for (let seq = 1; seq <= 5; seq++) {
+        const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, seq)).toISOString();
+        const payload = {
+          instanceId: "inst_builtin",
+          sessionId,
+          backend: "builtin",
+          sequence: seq,
+          timestamp: ts,
+          type: "message",
+          message: { role: "user", text: `msg-${seq}`, final: true },
+        };
+        insertStmt.run(sessionId, seq, "message", JSON.stringify(payload), ts);
+      }
+
+      // Page 1: latest 2 events (seq 4, 5)
+      const p1Res = await req(`/api/projects/${projId}/sessions/${sessionId}/history?limit=2`);
+      expect(p1Res.status).toBe(200);
+      const p1 = (await p1Res.json()) as {
+        events: Array<{ sequence: number }>;
+        hasMore: boolean;
+        truncated: boolean;
+        nextCursor?: string;
+      };
+      expect(p1.events.map((e) => e.sequence)).toEqual([4, 5]);
+      expect(p1.hasMore).toBe(true);
+      expect(p1.truncated).toBe(true);
+      expect(p1.nextCursor).toBe("4");
+
+      // Page 2: before=4 -> seq 2, 3
+      const p2Res = await req(
+        `/api/projects/${projId}/sessions/${sessionId}/history?limit=2&before=${p1.nextCursor}`,
+      );
+      expect(p2Res.status).toBe(200);
+      const p2 = (await p2Res.json()) as typeof p1;
+      expect(p2.events.map((e) => e.sequence)).toEqual([2, 3]);
+      expect(p2.hasMore).toBe(true);
+      expect(p2.truncated).toBe(true);
+      expect(p2.nextCursor).toBe("2");
+
+      // Page 3: before=2 -> seq 1 (no more)
+      const p3Res = await req(
+        `/api/projects/${projId}/sessions/${sessionId}/history?limit=2&before=${p2.nextCursor}`,
+      );
+      expect(p3Res.status).toBe(200);
+      const p3 = (await p3Res.json()) as typeof p1;
+      expect(p3.events.map((e) => e.sequence)).toEqual([1]);
+      expect(p3.hasMore).toBe(false);
+      expect(p3.truncated).toBe(false);
+      expect(p3.nextCursor).toBeUndefined();
+
+      // Invalid cursor returns empty page safely without duplicating latest events
+      const badRes = await req(
+        `/api/projects/${projId}/sessions/${sessionId}/history?limit=2&before=invalid`,
+      );
+      expect(badRes.status).toBe(200);
+      const bad = (await badRes.json()) as typeof p1;
+      expect(bad.events).toEqual([]);
+      expect(bad.hasMore).toBe(false);
+    } finally {
+      pageRuntime.close();
+    }
+  });
 });
