@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import type { McpService } from "./service.ts";
+import type { McpCallContext, McpService, McpSessionScope } from "./service.ts";
 
 function tokensEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -42,9 +42,25 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
     }
     const authHeader = c.req.header("Authorization") ?? "";
     const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-    if (!token || !tokensEqual(token, cfg.token)) {
+    let sessionScope: McpSessionScope | null = null;
+    if (token.startsWith("mcs_")) {
+      sessionScope = mcp.verifyScopedToken(token);
+      if (!sessionScope) {
+        return c.json(rpcError(null, -32001, "Invalid scoped MCP token"), 401);
+      }
+    } else if (!token || !tokensEqual(token, cfg.token)) {
       return c.json(rpcError(null, -32001, "Unauthorized MCP gateway token"), 401);
     }
+
+    const callContext: McpCallContext = sessionScope
+      ? {
+          sessionId: sessionScope.sessionId,
+          projectId: sessionScope.projectId,
+          worktreeId: sessionScope.worktreeId,
+          mcpTags: sessionScope.mcpTags,
+          isEmployeeChild: sessionScope.isEmployeeChild,
+        }
+      : { fromGlobalToken: true };
 
     if (c.req.method === "GET") {
       return c.json({
@@ -93,11 +109,21 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
     }
 
     if (method === "tools/list") {
-      const tools = mcp.getEnabledTools().map((t) => ({
-        name: t.exposedName,
-        description: t.description,
-        inputSchema: t.inputSchema ?? { type: "object", properties: {} },
-      }));
+      const tools = mcp
+        .getEnabledTools(
+          sessionScope
+            ? {
+                allowedTags: sessionScope.mcpTags,
+                requireExplicitTags: true,
+                excludeEmployeeTools: sessionScope.isEmployeeChild,
+              }
+            : { excludeEmployeeTools: true },
+        )
+        .map((t) => ({
+          name: t.exposedName,
+          description: t.description,
+          inputSchema: t.inputSchema ?? { type: "object", properties: {} },
+        }));
       return c.json(rpcResult(id, { tools }));
     }
 
@@ -108,7 +134,7 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
         return c.json(rpcError(id, -32602, "Tool name is required"), 400);
       }
       try {
-        const result = await mcp.callTool(toolName, params.arguments ?? {});
+        const result = await mcp.callTool(toolName, params.arguments ?? {}, callContext);
         const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
         return c.json(
           rpcResult(id, {

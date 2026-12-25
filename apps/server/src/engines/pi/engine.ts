@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { BlobStore } from "../../db/blobs.ts";
 import type { AppDb } from "../../db/index.ts";
-import type { McpService } from "../../modules/mcp/service.ts";
+import type { McpCallContext, McpService } from "../../modules/mcp/service.ts";
 import type { ModelConfigService } from "../../modules/models/service.ts";
 import type { InteractionCoordinator } from "../elicitation.ts";
 import { toEngineImageBlocks, type ImageAttachmentInput } from "../images.ts";
@@ -70,6 +70,7 @@ export interface PiRunRequest {
   systemPrompt?: string;
   enableMcp?: boolean;
   enabledMcpServers?: string[];
+  mcpContext?: McpCallContext;
   history: PiHistoryMessage[];
   signal: AbortSignal;
   interactions?: InteractionCoordinator;
@@ -251,11 +252,16 @@ export class PiEngine {
    */
   private buildCustomTools(req: PiRunRequest): ToolDefinition[] {
     if (!this.options.mcp) return [];
-    const enabled = this.options.mcp.getEnabledTools(
-      req.enabledMcpServers && req.enabledMcpServers.length > 0
-        ? { allowedServerSlugs: req.enabledMcpServers }
-        : undefined,
-    );
+    const filterOpts = req.mcpContext
+      ? {
+          allowedTags: req.mcpContext.mcpTags ?? [],
+          requireExplicitTags: true,
+          excludeEmployeeTools: Boolean(req.mcpContext.isEmployeeChild),
+        }
+      : req.enabledMcpServers && req.enabledMcpServers.length > 0
+        ? { allowedServerSlugs: req.enabledMcpServers, excludeEmployeeTools: true }
+        : { excludeEmployeeTools: true };
+    const enabled = this.options.mcp.getEnabledTools(filterOpts);
 
     return enabled.map((t) => ({
       name: t.exposedName,
@@ -264,7 +270,11 @@ export class PiEngine {
       promptSnippet: t.description ? t.description.split(/\r?\n/)[0]!.slice(0, 140) : `Tool from ${t.serverSlug}`,
       parameters: (t.inputSchema ?? { type: "object", properties: {} }) as ToolDefinition["parameters"],
       execute: async (_toolCallId, params) => {
-        const res = await this.options.mcp!.callTool(t.exposedName, (params ?? {}) as Record<string, unknown>);
+        const res = await this.options.mcp!.callTool(
+          t.exposedName,
+          (params ?? {}) as Record<string, unknown>,
+          req.mcpContext,
+        );
         const text = typeof res === "string" ? res : JSON.stringify(res, null, 2);
         return {
           content: [{ type: "text", text }],
@@ -592,8 +602,8 @@ export class PiEngine {
     if (this.options.mcp && req.enableMcp) {
       const enabled = this.options.mcp.getEnabledTools(
         req.enabledMcpServers && req.enabledMcpServers.length > 0
-          ? { allowedServerSlugs: req.enabledMcpServers }
-          : undefined,
+          ? { allowedServerSlugs: req.enabledMcpServers, excludeEmployeeTools: true }
+          : { excludeEmployeeTools: true },
       );
       for (const t of enabled) {
         mcpTools.push({

@@ -109,6 +109,11 @@ export const sessions = sqliteTable("sessions", {
   permissionMode: text("permission_mode").notNull().default("default"),
   executionMode: text("execution_mode").notNull().default("build"),
   status: text("status").notNull().default("active"),
+  parentSessionId: text("parent_session_id").notNull().default(""),
+  sessionKind: text("session_kind").notNull().default("normal"),
+  createdByTool: text("created_by_tool").notNull().default(""),
+  roleId: integer("role_id").notNull().default(0),
+  mcpTagsJson: text("mcp_tags_json").notNull().default("[]"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -216,9 +221,24 @@ export const mcpToolConfigs = sqliteTable(
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     alias: text("alias").notNull().default(""),
     customDescription: text("custom_description").notNull().default(""),
+    tagsJson: text("tags_json").notNull().default("[]"),
   },
   (t) => [primaryKey({ columns: [t.serverSlug, t.rawName] })],
 );
+
+export const employeeMcpTools = sqliteTable("employee_mcp_tools", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  toolName: text("tool_name").notNull().unique(),
+  roleId: integer("role_id")
+    .notNull()
+    .references(() => agentRoles.id, { onDelete: "cascade" }),
+  description: text("description").notNull().default(""),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  tagsJson: text("tags_json").notNull().default("[]"),
+  timeoutSeconds: integer("timeout_seconds").notNull().default(300),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
 
 export const prompts = sqliteTable("prompts", {
   id: integer("id").primaryKey({ autoIncrement: true }),

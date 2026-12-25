@@ -150,14 +150,16 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/api/sessions/recent` | 获取跨项目最近会话（支持 `limit`、`includeRunning`） |
-| `GET` | `/api/projects/:id/sessions` | 获取指定项目的会话列表 |
-| `POST` | `/api/projects/:id/sessions` | 创建新会话并可选发送首条消息（Body: `{ backend, model?, worktreeId?, permissionMode?, executionMode?, message? }`） |
+| `GET` | `/api/projects/:id/sessions` | 获取指定项目的会话列表（默认排除 `sessionKind = "employee_child"` 子会话） |
+| `POST` | `/api/projects/:id/sessions` | 创建新会话并可选发送首条消息（Body: `{ backend, model?, worktreeId?, permissionMode?, executionMode?, mcpTags?, message? }`） |
 | `POST` | `/api/projects/:id/sessions/prewarm` | 预热新建会话草稿环境 |
 | `DELETE` | `/api/projects/:id/sessions/prewarm/:draftId` | 释放预热会话 |
 | `GET` | `/api/projects/:id/sessions/:sessionId/history` | 获取会话持久化事件历史 |
+| `GET` | `/api/projects/:id/sessions/:sessionId/children` | 获取指定父会话的已召唤员工清单（`summonedEmployees`）与 AI 员工子会话列表（`children`） |
+| `GET` | `/api/projects/:id/sessions/:sessionId/children/:childId/history` | 只读获取指定子会话详情与事件历史（严格校验父子归属） |
 | `POST` | `/api/projects/:id/sessions/:sessionId/history/reload` | 重新从存储加载会话历史 |
 | `POST` | `/api/projects/:id/sessions/:sessionId/continue` | 在已有会话上追加新一轮对话 |
-| `POST` | `/api/projects/:id/sessions/:sessionId/messages` | 发送用户消息触发执行 |
+| `POST` | `/api/projects/:id/sessions/:sessionId/messages` | 发送用户消息触发执行（对 `employee_child` 子会话返回 `403 child_session_read_only`） |
 | `POST` | `/api/projects/:id/sessions/:sessionId/stop` | 停止当前运行轮次 |
 | `POST` | `/api/projects/:id/sessions/:sessionId/interrupt` | 中断当前轮次并中止子进程/流 |
 | `DELETE` | `/api/projects/:id/sessions/:sessionId` | 删除会话及其事件记录 |
@@ -200,7 +202,10 @@
 | `PUT` / `DELETE` | `/api/mcp/servers/:id` | 更新 / 删除外部 MCP 服务器 |
 | `POST` | `/api/mcp/servers/:id/reconnect` | 重连指定 MCP 服务器 |
 | `PUT` | `/api/mcp/builtin/:slug` | 开启或关闭指定内置 MCP 能力服务（`{ enabled: boolean }`） |
-| `PUT` | `/api/mcp/server-tools/:slug` | 更新指定 MCP 服务下各工具的启停、别名与描述 |
+| `PUT` | `/api/mcp/server-tools/:slug` | 更新指定 MCP 服务下各工具的启停、别名、描述与多标签（`tags?: string[]`） |
+| `GET` | `/api/mcp/tags` | 获取所有 MCP 工具中去重后的可用标签列表（`{ tags: string[] }`） |
+| `GET` / `POST` | `/api/mcp/employee-tools` | 列出 / 新建 AI 员工定制 MCP 工具映射（默认为空，按需暴露） |
+| `PUT` / `DELETE` | `/api/mcp/employee-tools/:id` | 更新 / 删除指定 AI 员工定制 MCP 工具映射 |
 
 ### 9.2 组织提示词库（`/api/prompts`）
 | 方法 | 路径 | 说明 |
@@ -234,4 +239,4 @@
 | **AI 员工与团队** | `/api/roles`, `/api/groups` | 角色定义、团队成员编排、协同会话创建、Flow 运行控制与消息流（SSE 频道已独立为 `flow_runs`） |
 | **定时任务** | `/api/tasks` | 任务 CRUD、单次/Cron 定时触发、运行记录查询（`/api/tasks/:id/runs`，SSE 频道为 `tasks`） |
 | **渠道机器人** | `/api/bot` | 渠道描述符、配置启停、扫码登录状态、上下文重置 |
-| **MCP 网关** | `/mcp` | JSON-RPC 2.0 Streamable HTTP 网关（fail-closed，必须携带有效 `Authorization: Bearer <gatewayToken>`） |
+| **MCP 网关** | `/mcp` | JSON-RPC 2.0 Streamable HTTP 网关（支持全局 Token 与会话作用域 `mcs_` HMAC Token；按会话 `mcpTags` 动态过滤工具，外部全局 Token 与子会话严格屏蔽 `employees` 工具） |

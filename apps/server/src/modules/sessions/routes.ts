@@ -95,6 +95,34 @@ export function createProjectSessionsRoutes(
     return c.json(session);
   });
 
+  app.get("/:id/sessions/:sessionId/children", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    try {
+      return c.json(svc.listChildSessions(projectId, c.req.param("sessionId")));
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
+  app.get("/:id/sessions/:sessionId/children/:childId/history", (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const limit = Number(c.req.query("limit")) || undefined;
+    try {
+      return c.json(
+        svc.getChildSessionHistory(
+          projectId,
+          c.req.param("sessionId"),
+          c.req.param("childId"),
+          { limit },
+        ),
+      );
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
   app.post("/:id/sessions/:sessionId/messages", async (c) => {
     const projectId = parseId(c.req.param("id"));
     if (!projectId) return apiError(c, 400, "invalid_id");
@@ -105,7 +133,11 @@ export function createProjectSessionsRoutes(
     try {
       const session = svc.startTurn(projectId, c.req.param("sessionId"), body);
       return c.json(session);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "child_session_read_only") {
+        return apiError(c, 403, "child_session_read_only", "AI 员工子会话不允许人工追问，仅支持由父会话 Agent 驱动");
+      }
       return apiError(c, 404, "not_found");
     }
   });

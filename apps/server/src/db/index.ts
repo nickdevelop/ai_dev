@@ -129,6 +129,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   permission_mode TEXT NOT NULL DEFAULT 'default',
   execution_mode TEXT NOT NULL DEFAULT 'build',
   status TEXT NOT NULL DEFAULT 'active',
+  parent_session_id TEXT NOT NULL DEFAULT '',
+  session_kind TEXT NOT NULL DEFAULT 'normal',
+  created_by_tool TEXT NOT NULL DEFAULT '',
+  role_id INTEGER NOT NULL DEFAULT 0,
+  mcp_tags_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -231,7 +236,20 @@ CREATE TABLE IF NOT EXISTS mcp_tool_configs (
   enabled INTEGER NOT NULL DEFAULT 1,
   alias TEXT NOT NULL DEFAULT '',
   custom_description TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY (server_slug, raw_name)
+);
+
+CREATE TABLE IF NOT EXISTS employee_mcp_tools (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tool_name TEXT NOT NULL UNIQUE,
+  role_id INTEGER NOT NULL REFERENCES agent_roles(id) ON DELETE CASCADE,
+  description TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  timeout_seconds INTEGER NOT NULL DEFAULT 300,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS prompts (
@@ -504,6 +522,48 @@ const DB_MIGRATIONS: DbMigration[] = [
       if (!chatMsgCols.has("thinking_level")) {
         raw.exec("ALTER TABLE chat_messages ADD COLUMN thinking_level TEXT NOT NULL DEFAULT '';");
       }
+    },
+  },
+  {
+    version: 4,
+    name: "add_employee_mcp_and_session_tags",
+    up: (raw) => {
+      const sessionCols = getColumnNames(raw, "sessions");
+      if (!sessionCols.has("parent_session_id")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT NOT NULL DEFAULT '';");
+      }
+      if (!sessionCols.has("session_kind")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN session_kind TEXT NOT NULL DEFAULT 'normal';");
+      }
+      if (!sessionCols.has("created_by_tool")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN created_by_tool TEXT NOT NULL DEFAULT '';");
+      }
+      if (!sessionCols.has("role_id")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN role_id INTEGER NOT NULL DEFAULT 0;");
+      }
+      if (!sessionCols.has("mcp_tags_json")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN mcp_tags_json TEXT NOT NULL DEFAULT '[]';");
+      }
+      raw.exec("CREATE INDEX IF NOT EXISTS idx_sessions_parent_id ON sessions(parent_session_id);");
+
+      const toolCfgCols = getColumnNames(raw, "mcp_tool_configs");
+      if (!toolCfgCols.has("tags_json")) {
+        raw.exec("ALTER TABLE mcp_tool_configs ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
+      }
+
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS employee_mcp_tools (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          tool_name TEXT NOT NULL UNIQUE,
+          role_id INTEGER NOT NULL REFERENCES agent_roles(id) ON DELETE CASCADE,
+          description TEXT NOT NULL DEFAULT '',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          timeout_seconds INTEGER NOT NULL DEFAULT 300,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
     },
   },
 ];

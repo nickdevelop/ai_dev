@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { projects, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
+import { agentRoles, projects, prompts, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
 import type { InteractionCoordinator } from "../../engines/elicitation.ts";
 import { normalizeImageAttachments, type NormalizedImageAttachment } from "../../engines/images.ts";
@@ -13,7 +13,7 @@ import {
   type Capabilities,
 } from "../agents/service.ts";
 import type { UnifiedEventBus } from "../events/bus.ts";
-import type { McpService } from "../mcp/service.ts";
+import type { EmployeeMcpToolDto, McpCallContext, McpService } from "../mcp/service.ts";
 import type { ProjectService } from "../projects/service.ts";
 
 export interface NormalizedEvent {
@@ -71,9 +71,69 @@ export interface AgentSessionDto {
   executionMode?: "build" | "plan";
   status: "active" | "stopped" | "disconnected";
   turn: "idle" | "running";
+  parentSessionId?: string;
+  sessionKind: "normal" | "employee_child";
+  createdByTool?: string;
+  roleId?: number;
+  mcpTags?: string[];
   capabilities: Capabilities;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ChildSessionSummaryDto {
+  id: string;
+  parentSessionId: string;
+  createdByTool: string;
+  roleId: number;
+  roleName: string;
+  roleIcon?: string;
+  roleColor?: string;
+  backend: string;
+  model?: string;
+  title?: string;
+  status: "active" | "stopped" | "disconnected";
+  turn: "idle" | "running";
+  firstPrompt: string;
+  lastSummary: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SummonedEmployeeDto {
+  toolName: string;
+  roleId: number;
+  roleName: string;
+  roleIcon?: string;
+  roleColor?: string;
+  backend: string;
+  model?: string;
+  sessionCount: number;
+  runningCount: number;
+  lastActiveAt: string;
+}
+
+function normalizeMcpTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const tag = item.trim().slice(0, 32);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
+}
+
+function parseMcpTagsJson(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    return normalizeMcpTags(JSON.parse(raw));
+  } catch {
+    return [];
+  }
 }
 
 interface ActiveTurnState {
@@ -121,6 +181,174 @@ export class CodingSessionService {
         resync: false,
       };
     });
+    if (this.mcp) {
+      this.mcp.setEmployeeToolExecutor((tool, args, ctx) =>
+        this.executeEmployeeMcpTool(tool, args, ctx),
+      );
+    }
+  }
+
+  private resolveRoleSystemPrompt(roleId: number): {
+    roleName: string;
+    backend: string;
+    model: string;
+    systemPrompt: string;
+  } | null {
+    const role = this.appDb.db.select().from(agentRoles).where(eq(agentRoles.id, roleId)).get();
+    if (!role) return null;
+    let promptText = role.systemPrompt?.trim() ?? "";
+    if (!promptText && role.promptId > 0) {
+      const promptRow = this.appDb.db
+        .select()
+        .from(prompts)
+        .where(eq(prompts.id, role.promptId))
+        .get();
+      if (promptRow?.content?.trim()) {
+        promptText = promptRow.content.trim();
+      }
+    }
+    return {
+      roleName: role.name,
+      backend: role.backend || "builtin",
+      model: role.model || "",
+      systemPrompt: promptText,
+    };
+  }
+
+  private async executeEmployeeMcpTool(
+    tool: EmployeeMcpToolDto,
+    args: Record<string, unknown>,
+    ctx: McpCallContext,
+  ): Promise<{
+    child_session_id: string;
+    tool_name: string;
+    employee_name: string;
+    status: "completed" | "failed";
+    summary: string;
+    duration_ms: number;
+    error?: string;
+  }> {
+    if (!ctx.sessionId || !ctx.projectId) {
+      throw new Error("Employee MCP tools require an active parent session context");
+    }
+    if (ctx.isEmployeeChild) {
+      throw new Error("Employee child sessions are strictly forbidden from calling employee MCP tools");
+    }
+
+    const promptText = String(args.prompt ?? "").trim();
+    if (!promptText) {
+      throw new Error("prompt 参数不能为空");
+    }
+    const requestedChildId = String(args.child_session_id ?? "").trim();
+
+    const role = this.resolveRoleSystemPrompt(tool.roleId);
+    if (!role) {
+      throw new Error(`绑定的 AI 员工不存在: #${tool.roleId}`);
+    }
+
+    let childSessionId = requestedChildId;
+    let isNewChild = false;
+    if (childSessionId) {
+      const existing = this.appDb.db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.id, childSessionId))
+        .get();
+      if (!existing) {
+        throw new Error(`child_session_id 不存在: ${childSessionId}`);
+      }
+      if (existing.sessionKind !== "employee_child") {
+        throw new Error("指定会话不是 AI 员工子会话");
+      }
+      if (existing.parentSessionId !== ctx.sessionId || existing.projectId !== ctx.projectId) {
+        throw new Error("child_session_id 不属于当前父会话");
+      }
+      if (existing.createdByTool !== tool.toolName) {
+        throw new Error(`child_session_id 绑定的工具是 ${existing.createdByTool}，与当前工具 ${tool.toolName} 不匹配`);
+      }
+    } else {
+      isNewChild = true;
+      const now = new Date().toISOString();
+      childSessionId = `sess_emp_${randomUUID().slice(0, 12)}`;
+      const cfg = this.agentRegistry.getConfigRow(role.backend);
+      this.appDb.db
+        .insert(sessions)
+        .values({
+          id: childSessionId,
+          projectId: ctx.projectId,
+          kind: "agent",
+          backend: role.backend,
+          instanceId: `inst_${role.backend}`,
+          nativeSessionId: "",
+          worktreeId: ctx.worktreeId ?? 0,
+          title: `[${tool.toolName}] ${promptText.slice(0, 36)}`,
+          model: role.model,
+          thinkingLevel: "",
+          source: `employee_mcp:${tool.toolName}`,
+          permissionMode: cfg.permissionMode || "default",
+          executionMode: "build",
+          status: "active",
+          parentSessionId: ctx.sessionId,
+          sessionKind: "employee_child",
+          createdByTool: tool.toolName,
+          roleId: tool.roleId,
+          mcpTagsJson: "[]",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    }
+
+    const emitChildUpdate = (status: string) => {
+      this.bus.publish("sessions", ctx.sessionId!, "child_session_updated", {
+        parentSessionId: ctx.sessionId,
+        childSessionId,
+        toolName: tool.toolName,
+        roleId: tool.roleId,
+        roleName: role.roleName,
+        status,
+        timestamp: new Date().toISOString(),
+      });
+    };
+
+    const childGuidance = [
+      role.systemPrompt,
+      "【子员工执行规范】你正在作为父会话委派的专项 AI 员工执行任务，请专注完成目标并在最终回复中给出结构化、精炼、有依据的结果。当前无人工交互界面，请勿挂起提问；严禁尝试再次委派其他 AI 员工。",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    this.startTurn(
+      ctx.projectId,
+      childSessionId,
+      {
+        text: promptText,
+        model: role.model || undefined,
+      },
+      {
+        allowEmployeeChildTurn: true,
+        systemPromptOverride: isNewChild || role.backend === "builtin" ? childGuidance : undefined,
+      },
+    );
+    emitChildUpdate("running");
+
+    const timeoutMs = Math.max(15, Math.min(1800, Number(tool.timeoutSeconds) || 300)) * 1000;
+    const res = await this.waitForTurn(ctx.projectId, childSessionId, {
+      timeoutMs,
+      autoResolveInteractions: true,
+      autoFormAnswer: "当前为 AI 员工子会话自动化执行，请自主推断最佳方案并在最终总结中说明。",
+    });
+    emitChildUpdate(res.status);
+
+    return {
+      child_session_id: childSessionId,
+      tool_name: tool.toolName,
+      employee_name: role.roleName,
+      status: res.status,
+      summary: res.summary,
+      duration_ms: res.durationMs,
+      ...(res.error ? { error: res.error } : {}),
+    };
   }
 
   private resolveBoundNativeSessionId(row: typeof sessions.$inferSelect): string | undefined {
@@ -161,6 +389,11 @@ export class CodingSessionService {
       executionMode: (row.executionMode as "build" | "plan") || "build",
       status: (row.status as "active" | "stopped" | "disconnected") || "active",
       turn: running ? "running" : "idle",
+      ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
+      sessionKind: row.sessionKind === "employee_child" ? "employee_child" : "normal",
+      ...(row.createdByTool ? { createdByTool: row.createdByTool } : {}),
+      ...(row.roleId ? { roleId: row.roleId } : {}),
+      mcpTags: parseMcpTagsJson(row.mcpTagsJson),
       capabilities: getBackendCapabilities(row.backend),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -169,7 +402,7 @@ export class CodingSessionService {
 
   listProjectSessions(
     projectId: number,
-    opts?: { limit?: number; offset?: number; q?: string; turn?: string },
+    opts?: { limit?: number; offset?: number; q?: string; turn?: string; includeChildren?: boolean },
   ) {
     let rows = this.appDb.db
       .select()
@@ -177,6 +410,10 @@ export class CodingSessionService {
       .where(eq(sessions.projectId, projectId))
       .orderBy(desc(sessions.updatedAt))
       .all();
+
+    if (!opts?.includeChildren) {
+      rows = rows.filter((r) => r.sessionKind !== "employee_child");
+    }
 
     if (opts?.q?.trim()) {
       const q = opts.q.trim().toLowerCase();
@@ -202,7 +439,8 @@ export class CodingSessionService {
       .select()
       .from(sessions)
       .orderBy(desc(sessions.updatedAt))
-      .all();
+      .all()
+      .filter((r) => r.sessionKind !== "employee_child");
 
     let items = rows.map((r) => ({
       ...this.toDto(r),
@@ -225,6 +463,142 @@ export class CodingSessionService {
     return row ? this.toDto(row) : null;
   }
 
+  listChildSessions(projectId: number, parentSessionId: string): {
+    children: ChildSessionSummaryDto[];
+    summonedEmployees: SummonedEmployeeDto[];
+  } {
+    const parent = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, parentSessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!parent) throw new Error("not_found");
+
+    const childRows = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.projectId, projectId),
+          eq(sessions.parentSessionId, parentSessionId),
+          eq(sessions.sessionKind, "employee_child"),
+        ),
+      )
+      .orderBy(desc(sessions.updatedAt))
+      .all();
+
+    const roleRows = this.appDb.db.select().from(agentRoles).all();
+    const roleMap = new Map(roleRows.map((r) => [r.id, r]));
+    const empMap = new Map<string, SummonedEmployeeDto>();
+
+    const children: ChildSessionSummaryDto[] = childRows.map((row) => {
+      const role = roleMap.get(row.roleId);
+      const roleName = role?.name ?? (row.createdByTool || `#${row.roleId}`);
+      const turn: "idle" | "running" = this.activeTurns.has(row.id) ? "running" : "idle";
+
+      const evRows = this.appDb.db
+        .select()
+        .from(sessionEvents)
+        .where(and(eq(sessionEvents.sessionId, row.id), eq(sessionEvents.type, "message")))
+        .orderBy(asc(sessionEvents.sequence))
+        .all();
+
+      let firstPrompt = "";
+      let lastSummary = "";
+      for (const ev of evRows) {
+        try {
+          const parsed = JSON.parse(ev.payloadJson) as NormalizedEvent;
+          const text = parsed.message?.text?.trim() ?? "";
+          if (!text || !parsed.message?.final) continue;
+          if (!firstPrompt && parsed.message.role === "user") {
+            firstPrompt = text;
+          } else if (parsed.message.role === "assistant") {
+            lastSummary = text;
+          }
+        } catch {
+          // ignore corrupted row
+        }
+      }
+
+      const empKey = `${row.createdByTool}:${row.roleId}`;
+      const existingEmp = empMap.get(empKey);
+      if (existingEmp) {
+        existingEmp.sessionCount += 1;
+        if (turn === "running") existingEmp.runningCount += 1;
+        if (row.updatedAt > existingEmp.lastActiveAt) {
+          existingEmp.lastActiveAt = row.updatedAt;
+        }
+      } else {
+        empMap.set(empKey, {
+          toolName: row.createdByTool,
+          roleId: row.roleId,
+          roleName,
+          ...(role?.icon ? { roleIcon: role.icon } : {}),
+          ...(role?.color ? { roleColor: role.color } : {}),
+          backend: row.backend,
+          ...(row.model ? { model: row.model } : {}),
+          sessionCount: 1,
+          runningCount: turn === "running" ? 1 : 0,
+          lastActiveAt: row.updatedAt,
+        });
+      }
+
+      return {
+        id: row.id,
+        parentSessionId: row.parentSessionId,
+        createdByTool: row.createdByTool,
+        roleId: row.roleId,
+        roleName,
+        ...(role?.icon ? { roleIcon: role.icon } : {}),
+        ...(role?.color ? { roleColor: role.color } : {}),
+        backend: row.backend,
+        ...(row.model ? { model: row.model } : {}),
+        ...(row.title ? { title: row.title } : {}),
+        status: (row.status as "active" | "stopped" | "disconnected") || "active",
+        turn,
+        firstPrompt: firstPrompt || row.title || "",
+        lastSummary,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      };
+    });
+
+    const summonedEmployees = [...empMap.values()].sort((a, b) =>
+      b.lastActiveAt.localeCompare(a.lastActiveAt),
+    );
+    return { children, summonedEmployees };
+  }
+
+  getChildSessionHistory(
+    projectId: number,
+    parentSessionId: string,
+    childId: string,
+    opts?: { limit?: number },
+  ) {
+    const child = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.id, childId),
+          eq(sessions.projectId, projectId),
+          eq(sessions.parentSessionId, parentSessionId),
+          eq(sessions.sessionKind, "employee_child"),
+        ),
+      )
+      .get();
+    if (!child) throw new Error("not_found");
+    const role = this.appDb.db.select().from(agentRoles).where(eq(agentRoles.id, child.roleId)).get();
+    const history = this.getHistory(projectId, childId, opts);
+    return {
+      session: {
+        ...this.toDto(child),
+        roleName: role?.name ?? child.createdByTool ?? `#${child.roleId}`,
+      },
+      ...history,
+    };
+  }
+
   createSession(
     projectId: number,
     body: {
@@ -236,6 +610,7 @@ export class CodingSessionService {
       model?: string;
       thinkingLevel?: string;
       executionMode?: "build" | "plan";
+      mcpTags?: string[];
     },
   ): { session: AgentSessionDto; messageError?: string } {
     const proj = this.projectSvc.getProject(projectId);
@@ -246,6 +621,7 @@ export class CodingSessionService {
     const backend = body.backend || "builtin";
     const cfg = this.agentRegistry.getConfigRow(backend);
     const normalizedImages = normalizeImageAttachments(body.images);
+    const mcpTags = normalizeMcpTags(body.mcpTags);
     const title =
       body.title?.trim() ||
       (body.message?.trim() ? body.message.trim().slice(0, 48) : normalizedImages.length > 0 ? "图片会话" : "新会话");
@@ -267,6 +643,11 @@ export class CodingSessionService {
         permissionMode: cfg.permissionMode || "default",
         executionMode: body.executionMode || "build",
         status: "active",
+        parentSessionId: "",
+        sessionKind: "normal",
+        createdByTool: "",
+        roleId: 0,
+        mcpTagsJson: JSON.stringify(mcpTags),
         createdAt: now,
         updatedAt: now,
       })
@@ -619,6 +1000,10 @@ export class CodingSessionService {
       thinkingLevel?: string;
       executionMode?: "build" | "plan";
     },
+    opts?: {
+      allowEmployeeChildTurn?: boolean;
+      systemPromptOverride?: string;
+    },
   ): AgentSessionDto {
     const row = this.appDb.db
       .select()
@@ -626,6 +1011,10 @@ export class CodingSessionService {
       .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
       .get();
     if (!row) throw new Error("not_found");
+
+    if (row.sessionKind === "employee_child" && !opts?.allowEmployeeChildTurn) {
+      throw new Error("child_session_read_only");
+    }
 
     // Cancel any previous running turn on this session
     const prev = this.activeTurns.get(sessionId);
@@ -702,6 +1091,7 @@ export class CodingSessionService {
       effectiveThinkingLevel || undefined,
       historyBefore,
       abort.signal,
+      opts?.systemPromptOverride,
     );
 
     return this.toDto(updatedRow);
@@ -717,8 +1107,18 @@ export class CodingSessionService {
     thinkingLevel: string | undefined,
     historyBefore: PiHistoryMessage[],
     signal: AbortSignal,
+    systemPromptOverride?: string,
   ): Promise<void> {
     let outcome: "completed" | "cancelled" | "failed" = "completed";
+    const isEmployeeChild = sessionRow.sessionKind === "employee_child";
+    const sessionMcpTags = isEmployeeChild ? [] : parseMcpTagsJson(sessionRow.mcpTagsJson);
+    const mcpContext: McpCallContext = {
+      sessionId: sessionRow.id,
+      projectId: sessionRow.projectId,
+      worktreeId: sessionRow.worktreeId || undefined,
+      mcpTags: sessionMcpTags,
+      isEmployeeChild,
+    };
     try {
       if (isAcpBackend(sessionRow.backend)) {
         const cfg = this.agentRegistry.getConfigRow(sessionRow.backend);
@@ -729,14 +1129,27 @@ export class CodingSessionService {
           model && thinkingLevel && !model.includes("#")
             ? `${model}#${thinkingLevel}`
             : model || undefined;
+        const acpPrompt =
+          systemPromptOverride && historyBefore.length === 0
+            ? `${systemPromptOverride}\n\n【任务指令】\n${prompt}`
+            : prompt;
         await this.acpHosts.runTurn({
           sessionId: sessionRow.id,
           nativeSessionId: boundNativeId,
           backend: sessionRow.backend,
           cwd,
-          prompt,
+          prompt: acpPrompt,
           images: images.length > 0 ? images : undefined,
-          mcpServers: this.mcp?.getAcpMcpServers(`http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`),
+          mcpServers: this.mcp?.getAcpMcpServers(
+            `http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`,
+            {
+              sessionId: sessionRow.id,
+              projectId: sessionRow.projectId,
+              worktreeId: sessionRow.worktreeId || undefined,
+              mcpTags: sessionMcpTags,
+              isEmployeeChild,
+            },
+          ),
           model: acpModel,
           permissionMode: cfg.permissionMode || sessionRow.permissionMode,
           customPath: cfg.path || undefined,
@@ -819,6 +1232,8 @@ export class CodingSessionService {
           images: images.length > 0 ? images : undefined,
           modelSelector: model || undefined,
           thinkingLevel,
+          systemPrompt: systemPromptOverride,
+          mcpContext,
           history: historyBefore,
           signal,
           interactions: this.interactions,

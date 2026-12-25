@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { useMcpStore } from '../../stores/mcp'
 import type { McpServer, McpToolSummary } from '../../api/mcp'
+import EmployeeMcpToolDialog from './EmployeeMcpToolDialog.vue'
 import McpToolEditDialog from './McpToolEditDialog.vue'
 import McpToolSchemaDialog from './McpToolSchemaDialog.vue'
 
@@ -12,8 +14,12 @@ const props = defineProps<{
 
 const mcpStore = useMcpStore()
 const editingTool = ref<McpToolSummary | null>(null)
+const editingEmployeeTool = ref<McpToolSummary | null>(null)
+const showCreateEmployeeTool = ref(false)
 const inspectingTool = ref<McpToolSummary | null>(null)
 const showSchemaDialog = ref(false)
+
+const isEmployeesServer = computed(() => props.server.slug === 'employees')
 
 function isToggling(tool: McpToolSummary): boolean {
   return mcpStore.updatingToolKey === `${props.server.slug}:${tool.rawName}`
@@ -37,14 +43,56 @@ function openSchema(tool: McpToolSummary) {
 }
 
 function openEdit(tool: McpToolSummary) {
+  if (isEmployeesServer.value) {
+    editingEmployeeTool.value = tool
+    return
+  }
   editingTool.value = tool
+}
+
+async function handleDeleteEmployeeTool(tool: McpToolSummary) {
+  if (!tool.employeeToolId) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除员工 MCP 工具「${tool.name}」吗？删除后新会话将不再注入此工具。`,
+      '删除员工工具',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+        type: 'warning',
+      },
+    )
+    await mcpStore.removeEmployeeTool(tool.employeeToolId)
+    ElMessage.success(`已删除工具「${tool.name}」`)
+  } catch {
+    // cancelled or error shown by store
+  }
 }
 </script>
 
 <template>
   <div class="mcp-tool-list" :data-test="`mcp-tool-list-${server.slug}`">
+    <div v-if="isEmployeesServer" class="emp-tool-bar">
+      <span class="emp-tool-bar-hint">
+        按需将 AI 员工映射为受控 MCP 工具；不会暴露原始创建会话接口，子会话严禁套娃。
+      </span>
+      <el-button
+        type="primary"
+        size="small"
+        :icon="Plus"
+        data-test="btn-add-employee-mcp-tool"
+        @click="showCreateEmployeeTool = true"
+      >
+        新增员工工具
+      </el-button>
+    </div>
+
     <div v-if="!server.tools || server.tools.length === 0" class="mcp-tool-empty">
-      <span v-if="server.status === 'disconnected'">
+      <span v-if="isEmployeesServer">
+        当前未映射任何 AI 员工工具（默认为空）。点击右上角「新增员工工具」创建一个定制工具，例如将「代码探索」映射为 <code>explore</code>。
+      </span>
+      <span v-else-if="server.status === 'disconnected'">
         当前服务尚未建立连接，点击「重连」后即可拉取工具列表。
       </span>
       <span v-else-if="server.status === 'disabled'">
@@ -88,12 +136,29 @@ function openEdit(tool: McpToolSummary) {
               <el-tag v-if="row.alias" type="warning" effect="light" disable-transitions>
                 别称
               </el-tag>
+              <el-tag v-if="row.roleName" type="success" effect="light" disable-transitions>
+                {{ row.roleName }}
+              </el-tag>
               <el-tag v-if="row.readOnly" type="info" effect="plain" disable-transitions>
                 只读
               </el-tag>
+              <el-tag
+                v-for="tag in (row.tags || [])"
+                :key="tag"
+                type="info"
+                effect="light"
+                disable-transitions
+                size="small"
+              >
+                {{ tag }}
+              </el-tag>
             </div>
             <span class="tool-raw-sub truncate">
-              <template v-if="row.alias">
+              <template v-if="row.roleName">
+                <span class="font-mono">{{ row.roleBackend }}{{ row.roleModel ? ` · ${row.roleModel}` : '' }}</span>
+                <span v-if="row.rawDescription"> · {{ row.rawDescription }}</span>
+              </template>
+              <template v-else-if="row.alias">
                 <span class="font-mono">原名: {{ row.rawName }}</span>
                 <span v-if="row.description"> · {{ row.description }}</span>
               </template>
@@ -103,7 +168,7 @@ function openEdit(tool: McpToolSummary) {
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="120" align="right">
+      <el-table-column label="操作" :width="isEmployeesServer ? 168 : 120" align="right">
         <template #default="{ row }">
           <div class="inline-flex items-center">
             <el-button link size="small"
@@ -120,10 +185,27 @@ function openEdit(tool: McpToolSummary) {
             >
               编辑
             </el-button>
+            <el-button
+              v-if="isEmployeesServer"
+              link
+              size="small"
+              type="danger"
+              :data-test="`btn-delete-employee-tool-${row.rawName}`"
+              @click="handleDeleteEmployeeTool(row as McpToolSummary)"
+            >
+              删除
+            </el-button>
           </div>
         </template>
       </el-table-column>
     </el-table>
+
+    <EmployeeMcpToolDialog
+      v-if="showCreateEmployeeTool || editingEmployeeTool"
+      :tool="editingEmployeeTool"
+      @cancel="showCreateEmployeeTool = false; editingEmployeeTool = null"
+      @saved="showCreateEmployeeTool = false; editingEmployeeTool = null"
+    />
 
     <McpToolEditDialog
       v-if="editingTool"
@@ -147,6 +229,19 @@ function openEdit(tool: McpToolSummary) {
   padding: 6px 12px 10px;
   background: var(--color-surface-muted);
   border-radius: var(--radius);
+}
+
+.emp-tool-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px 10px;
+}
+
+.emp-tool-bar-hint {
+  font-size: var(--text-size-12);
+  color: var(--color-text-muted);
 }
 
 .mcp-tool-empty {

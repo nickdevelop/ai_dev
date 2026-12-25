@@ -14,6 +14,7 @@
 | 5 | [05-frontend-standards.md](./05-frontend-standards.md) | 前端研发 | Vue 3 + Pinia 工程规范、设计令牌、布局铁律、无头状态池与组件约定 |
 | 6 | [06-backend-standards.md](./06-backend-standards.md) | 后端研发 | Bun + Hono + Drizzle 编码规范、零原生依赖门禁、安全防线、测试与构建规范 |
 | 7 | [07-execution-plan.md](./07-execution-plan.md) | 项目管理 / 研发 | Phase 0–5 迁移路线、已完成里程碑、已修复问题记录与后续演进 Backlog |
+| 8 | [08-employee-mcp-design.md](./08-employee-mcp-design.md) | 全栈研发 | AI 员工 MCP 能力、多标签动态注入、会话作用域网关与只读子会话面板设计 |
 
 ## 文档维护约定
 

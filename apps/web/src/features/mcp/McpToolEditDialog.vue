@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import EntityFormDialog from '../../shared/components/EntityFormDialog.vue'
 import { useMcpStore } from '../../stores/mcp'
@@ -23,6 +23,19 @@ const saving = ref(false)
 const form = reactive({
   alias: '',
   description: '',
+  tags: [] as string[],
+})
+
+const tagOptions = computed(() => {
+  const set = new Set<string>(mcpStore.tags)
+  for (const t of form.tags) set.add(t)
+  return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+onMounted(() => {
+  if (mcpStore.tags.length === 0) {
+    void mcpStore.loadTags()
+  }
 })
 
 watch(
@@ -31,6 +44,7 @@ watch(
     formRef.value?.clearValidate()
     form.alias = t.alias || ''
     form.description = t.customDescription || ''
+    form.tags = Array.isArray(t.tags) ? [...t.tags] : []
   },
   { immediate: true },
 )
@@ -56,6 +70,7 @@ async function handleSave() {
       rawName: props.tool.rawName,
       alias: form.alias.trim(),
       description: form.description.trim(),
+      tags: form.tags.map((t) => t.trim()).filter(Boolean),
     })
     ElMessage.success(`已更新工具「${props.tool.rawName}」配置`)
     emit('saved')
@@ -127,6 +142,21 @@ async function handleSave() {
             placeholder="输入修改后的工具描述，供内置智能体、AI 助手与外部 MCP 客户端识别"
             data-test="input-mcp-tool-desc"
           />
+        </el-form-item>
+
+        <el-form-item label="工具标签（多选，支持直接输入新建）">
+          <el-select
+            v-model="form.tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="例如：编码类、办公类"
+            style="width: 100%"
+            data-test="select-mcp-tool-tags"
+          >
+            <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
+          </el-select>
         </el-form-item>
       </section>
     </el-form>

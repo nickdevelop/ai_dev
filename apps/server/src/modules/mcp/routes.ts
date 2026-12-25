@@ -101,6 +101,53 @@ export function createMcpRoutes(mcp: McpService): Hono {
     return c.json(updated);
   });
 
+  app.get("/tags", (c) => {
+    return c.json({ tags: mcp.getAllTags() });
+  });
+
+  app.get("/employee-tools", (c) => {
+    return c.json({ tools: mcp.listEmployeeTools() });
+  });
+
+  app.post("/employee-tools", async (c) => {
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body) return apiError(c, 400, "invalid_request");
+    try {
+      const created = mcp.createEmployeeTool(body);
+      return c.json(created, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "already_exists") return apiError(c, 409, "already_exists", "工具名称已存在");
+      if (msg === "role_not_found") return apiError(c, 404, "role_not_found", "绑定的 AI 员工不存在");
+      return apiError(c, 400, "invalid_request", msg);
+    }
+  });
+
+  app.put("/employee-tools/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return apiError(c, 400, "invalid_id");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body) return apiError(c, 400, "invalid_request");
+    try {
+      const updated = mcp.updateEmployeeTool(id, body);
+      if (!updated) return apiError(c, 404, "not_found", "员工 MCP 工具不存在");
+      return c.json(updated);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "already_exists") return apiError(c, 409, "already_exists", "工具名称已存在");
+      if (msg === "role_not_found") return apiError(c, 404, "role_not_found", "绑定的 AI 员工不存在");
+      return apiError(c, 400, "invalid_request", msg);
+    }
+  });
+
+  app.delete("/employee-tools/:id", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return apiError(c, 400, "invalid_id");
+    const ok = mcp.deleteEmployeeTool(id);
+    if (!ok) return apiError(c, 404, "not_found", "员工 MCP 工具不存在");
+    return c.body(null, 204);
+  });
+
   app.put("/server-tools/:slug", async (c) => {
     const slug = c.req.param("slug");
     const body = await c.req.json<any>().catch(() => null);

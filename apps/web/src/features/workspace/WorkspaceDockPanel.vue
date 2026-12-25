@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { Folder, FullScreen, Plus, ScaleToOriginal } from '@element-plus/icons-vue'
+import { Folder, FullScreen, Plus, ScaleToOriginal, Connection } from '@element-plus/icons-vue'
 import {
   useWorkspaceDockStore,
   FILE_TREE_TAB_KEY,
+  SUB_SESSIONS_TAB_KEY,
   MIN_PREVIEW_WIDTH,
 } from '../../stores/workspaceDock'
 import { useProjectsStore } from '../../stores/projects'
@@ -14,6 +15,7 @@ import type { CodeCommentCard } from '../files/types'
 import QuickFileSearchDialog from '../../shared/components/quick-search/QuickFileSearchDialog.vue'
 import WorkbenchTabStrip from '../../shared/components/WorkbenchTabStrip.vue'
 import ListEmptyState from '../../shared/components/ListEmptyState.vue'
+import SubSessionsPanel from './SubSessionsPanel.vue'
 
 const emit = defineEmits<{
   'add-comment': [card: CodeCommentCard]
@@ -113,7 +115,7 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   if (dockStore.previewCollapsed) return
-  if (dockStore.activeTabKey === FILE_TREE_TAB_KEY) return
+  if (dockStore.activeTabKey === FILE_TREE_TAB_KEY || dockStore.activeTabKey === SUB_SESSIONS_TAB_KEY) return
   if (!dockStore.openTabs.some((t) => t.key === dockStore.activeTabKey)) return
 
   const isAltW = e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'w'
@@ -137,6 +139,11 @@ onUnmounted(() => {
 })
 
 const effectiveScope = computed(() => dockStore.effectiveScope)
+const currentChildCount = computed(() => {
+  const sid = effectiveScope.value?.sessionId
+  if (!sid) return 0
+  return dockStore.childSessionCounts[sid] ?? 0
+})
 
 function onQuickSearchSelect(path: string, line?: number) {
   dockStore.closeQuickSearch()
@@ -199,6 +206,26 @@ const currentDirectory = computed(() => {
               <path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z" />
             </svg>
             <span class="wb-tab-label file-tab-name">工作空间</span>
+          </button>
+        </div>
+
+        <!-- Permanent Tab: Sub-sessions (Summoned AI Employees & Read-only Child Sessions) -->
+        <div
+          v-if="effectiveScope?.sessionId"
+          class="wb-tab dock-tab filetree-permanent-tab"
+          :class="{ 'is-active': dockStore.activeTabKey === SUB_SESSIONS_TAB_KEY }"
+          role="tab"
+          :aria-selected="dockStore.activeTabKey === SUB_SESSIONS_TAB_KEY"
+          title="子会话（已召唤的 AI 员工清单与只读对话详情）"
+          data-test="tab-sub-sessions"
+          @click="dockStore.selectTab(SUB_SESSIONS_TAB_KEY)"
+        >
+          <button type="button" class="wb-tab-select">
+            <el-icon class="filetree-tab-icon" :size="13"><Connection /></el-icon>
+            <span class="wb-tab-label file-tab-name">子会话</span>
+            <span v-if="currentChildCount > 0" class="sub-tab-badge font-mono">
+              {{ currentChildCount }}
+            </span>
           </button>
         </div>
 
@@ -369,6 +396,19 @@ const currentDirectory = computed(() => {
           </div>
         </div>
 
+        <!-- Tab 1.5: Summoned AI Employees & Child Sessions (Read-only) -->
+        <div
+          v-if="effectiveScope?.sessionId"
+          v-show="dockStore.activeTabKey === SUB_SESSIONS_TAB_KEY"
+          class="filetree-container"
+          data-test="workspace-sub-sessions-pane"
+        >
+          <SubSessionsPanel
+            :project-id="effectiveScope.projectId"
+            :session-id="effectiveScope.sessionId"
+          />
+        </div>
+
         <!-- Tab 2..N: Opened File Viewers (Preserved Instances for Draft Protection) -->
         <div
           v-for="fileTab in dockStore.openTabs"
@@ -471,6 +511,15 @@ const currentDirectory = computed(() => {
 
 .dock-tab.is-active .filetree-tab-icon {
   color: var(--color-accent);
+}
+
+.sub-tab-badge {
+  font-size: var(--text-size-11);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  padding: 0 5px;
+  border-radius: var(--radius);
+  line-height: 1.4;
 }
 
 .dock-body {

@@ -19,6 +19,7 @@ import { usePromptsStore } from '../../../stores/prompts'
 import { useDraftsStore } from '../../../stores/drafts'
 import { useGroupsStore } from '../../../stores/groups'
 import { useModelsStore } from '../../../stores/models'
+import { useMcpStore } from '../../../stores/mcp'
 import { clampToOptions } from '../../../shared/utils/thinkingLevels'
 import ThinkingLevelSelect from '../../../shared/components/ThinkingLevelSelect.vue'
 import {
@@ -85,9 +86,13 @@ const promptsStore = usePromptsStore()
 const draftsStore = useDraftsStore()
 const groupsStore = useGroupsStore()
 const modelsStore = useModelsStore()
+const mcpStore = useMcpStore()
 const workspaceDock = useWorkspaceDockStore()
 const router = useRouter()
 const route = useRoute()
+
+// MCP tags for the new session: intentionally starts empty and never persisted.
+const selectedMcpTags = ref<string[]>([])
 
 const resolveRouteProjectId = (): number | null => {
   if (props.projectId !== undefined && props.projectId !== null) {
@@ -865,6 +870,7 @@ const sendTitle = computed(() =>
 
 onMounted(async () => {
   void promptsStore.loadPrompts()
+  void mcpStore.loadTags()
   // 协同团队同样不替用户挑：自动选中第一个团队会让协同会话静默建到没选过的团队上。
   void groupsStore.loadGroups().catch(() => {})
   await agents.loadBackends()
@@ -899,6 +905,7 @@ function resetComposer() {
   attachedFlowPrompt.value = null
   attachedSessions.value = []
   attachedKnowledgeDocs.value = []
+  selectedMcpTags.value = []
   selectedBackend.value = defaultSelectableBackend()
   selectedModel.value = ''
   modelOk.value = false
@@ -1031,6 +1038,7 @@ async function createSession() {
       ...(withModel ? { model: wireModel } : {}),
       ...(withModel && effectiveThinking ? { thinkingLevel: effectiveThinking } : {}),
       ...(attachedImages.value.length > 0 ? { images: attachedImages.value } : {}),
+      ...(selectedMcpTags.value.length > 0 ? { mcpTags: [...selectedMcpTags.value] } : {}),
       ...(draftToPromote ? { draftId: draftToPromote } : {}),
     },
     // A failed first message re-opens the composer with the user's own text
@@ -1278,6 +1286,31 @@ async function createSession() {
           </div>
 
           <div class="context-picker-right">
+            <div
+              v-if="sessionMode === 'agent' && mcpStore.tags.length > 0"
+              class="mcp-tags-picker-wrap"
+              data-test="mcp-tags-picker"
+            >
+              <el-select
+                v-model="selectedMcpTags"
+                multiple
+                collapse-tags
+                collapse-tags-tooltip
+                clearable
+                size="small"
+                placeholder="MCP 标签（默认空）"
+                aria-label="选择本次会话注入的 MCP 工具标签"
+                style="min-width: 150px; max-width: 240px"
+              >
+                <el-option
+                  v-for="tag in mcpStore.tags"
+                  :key="tag"
+                  :label="tag"
+                  :value="tag"
+                />
+              </el-select>
+            </div>
+
             <ContextLabelPicker
               v-if="sessionMode === 'agent'"
               :model-value="selectedAgentModelValue"

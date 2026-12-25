@@ -14,22 +14,32 @@ import {
   deleteMcpServer,
   updateBuiltinMcpEnabled,
   updateMcpToolConfig,
+  fetchMcpTags,
+  listEmployeeMcpTools,
+  createEmployeeMcpTool,
+  updateEmployeeMcpTool,
+  deleteEmployeeMcpTool,
   type McpOverview,
   type McpServer,
   type McpServerInput,
   type McpToolConfigInput,
   type McpAgentSyncItem,
   type McpTestResult,
+  type EmployeeMcpTool,
+  type EmployeeMcpToolInput,
 } from '../api/mcp'
 
 export const useMcpStore = defineStore('mcp', {
   state: () => ({
     overview: null as McpOverview | null,
+    tags: [] as string[],
+    employeeTools: [] as EmployeeMcpTool[],
     revealedToken: '',
     loading: false,
     savingGateway: false,
     syncingBackend: '',
     savingServer: false,
+    savingEmployeeTool: false,
     reconnectingId: 0,
     updatingBuiltinSlug: '',
     updatingToolKey: '',
@@ -52,12 +62,82 @@ export const useMcpStore = defineStore('mcp', {
       this.loading = true
       try {
         this.overview = await fetchMcpOverview()
+        void this.loadTags()
         this.error = ''
       } catch (err) {
         if (err instanceof UnauthorizedError) return
         this.error = describeApiError(err)
       } finally {
         this.loading = false
+      }
+    },
+
+    async loadTags() {
+      try {
+        const res = await fetchMcpTags()
+        this.tags = Array.isArray(res.tags) ? res.tags : []
+      } catch (err) {
+        if (err instanceof UnauthorizedError) return
+      }
+    },
+
+    async loadEmployeeTools() {
+      try {
+        const res = await listEmployeeMcpTools()
+        this.employeeTools = Array.isArray(res.tools) ? res.tools : []
+      } catch (err) {
+        if (err instanceof UnauthorizedError) return
+        this.error = describeApiError(err)
+      }
+    },
+
+    async createEmployeeTool(input: EmployeeMcpToolInput): Promise<EmployeeMcpTool> {
+      this.savingEmployeeTool = true
+      try {
+        const created = await createEmployeeMcpTool(input)
+        await this.loadOverview()
+        await this.loadEmployeeTools()
+        this.error = ''
+        return created
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
+      } finally {
+        this.savingEmployeeTool = false
+      }
+    },
+
+    async updateEmployeeTool(id: number, input: EmployeeMcpToolInput): Promise<EmployeeMcpTool> {
+      this.savingEmployeeTool = true
+      try {
+        const updated = await updateEmployeeMcpTool(id, input)
+        await this.loadOverview()
+        await this.loadEmployeeTools()
+        this.error = ''
+        return updated
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
+      } finally {
+        this.savingEmployeeTool = false
+      }
+    },
+
+    async removeEmployeeTool(id: number): Promise<void> {
+      try {
+        await deleteEmployeeMcpTool(id)
+        await this.loadOverview()
+        await this.loadEmployeeTools()
+        this.error = ''
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
       }
     },
 
@@ -247,6 +327,7 @@ export const useMcpStore = defineStore('mcp', {
             srv.slug === updated.slug ? updated : srv,
           )
         }
+        void this.loadTags()
         this.error = ''
         return updated
       } catch (err) {

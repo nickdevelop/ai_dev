@@ -11,11 +11,18 @@ export interface McpToolSummary {
   description?: string
   rawDescription?: string
   customDescription?: string
+  tags?: string[]
   inputSchema?: unknown
   readOnly: boolean
   enabled: boolean
   serverSlug: string
   kind: McpKind | string
+  employeeToolId?: number
+  roleId?: number
+  roleName?: string
+  roleBackend?: string
+  roleModel?: string
+  timeoutSeconds?: number
 }
 
 export interface McpToolConfigInput {
@@ -23,6 +30,33 @@ export interface McpToolConfigInput {
   enabled?: boolean
   alias?: string
   description?: string
+  tags?: string[]
+}
+
+export interface EmployeeMcpTool {
+  id: number
+  toolName: string
+  roleId: number
+  roleName: string
+  roleBackend: string
+  roleModel: string
+  roleIcon?: string
+  roleColor?: string
+  description: string
+  enabled: boolean
+  tags: string[]
+  timeoutSeconds: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EmployeeMcpToolInput {
+  toolName?: string
+  roleId?: number
+  description?: string
+  enabled?: boolean
+  tags?: string[]
+  timeoutSeconds?: number
 }
 
 export interface McpServer {
@@ -154,4 +188,27 @@ export function updateBuiltinMcpEnabled(slug: string, enabled: boolean): Promise
 
 export function updateMcpToolConfig(slug: string, input: McpToolConfigInput): Promise<McpServer> {
   return mutate<McpServer>('PUT', `/mcp/server-tools/${encodeURIComponent(slug)}`, input)
+}
+
+export function fetchMcpTags(): Promise<{ tags: string[] }> {
+  return get<{ tags: string[] }>('/mcp/tags')
+}
+
+export function listEmployeeMcpTools(): Promise<{ tools: EmployeeMcpTool[] }> {
+  return get<{ tools: EmployeeMcpTool[] }>('/mcp/employee-tools')
+}
+
+export function createEmployeeMcpTool(input: EmployeeMcpToolInput): Promise<EmployeeMcpTool> {
+  return mutate<EmployeeMcpTool>('POST', '/mcp/employee-tools', input)
+}
+
+export function updateEmployeeMcpTool(
+  id: number,
+  input: EmployeeMcpToolInput,
+): Promise<EmployeeMcpTool> {
+  return mutate<EmployeeMcpTool>('PUT', `/mcp/employee-tools/${id}`, input)
+}
+
+export function deleteEmployeeMcpTool(id: number): Promise<void> {
+  return mutate<void>('DELETE', `/mcp/employee-tools/${id}`)
 }

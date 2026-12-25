@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { createAppDb } from "../src/db/index.ts";
+import { DatabaseSync } from "node:sqlite";
 import { createApp, type AppRuntime } from "../src/app.ts";
 import { ACP_ADAPTERS } from "../src/engines/acp/adapters.ts";
 import { probeAcpModels } from "../src/engines/acp/models.ts";
@@ -1455,5 +1457,384 @@ rl.on("line", (line) => {
     expect(userEvent.message.images?.length).toBe(1);
     expect(userEvent.message.images[0].mediaType).toBe("image/png");
     expect(userEvent.message.images[0].data).toBe(sampleBase64);
+  });
+
+  test("18. Employee MCP capability: dynamic mapping, multi-tag scoped gateway, anti-recursion, read-only child sessions & summoned roster", async () => {
+    const empDataDir = join(tmpDir, "emp_mcp_data");
+    const empProjDir = join(tmpDir, "emp_mcp_proj");
+    mkdirSync(empProjDir, { recursive: true });
+    writeFileSync(join(empProjDir, "README.md"), "# Employee MCP Test Repo\n");
+
+    let childTurnCallCount = 0;
+    const empRuntime = createApp({
+      dataDir: empDataDir,
+      adminPassword: "emp-password-123",
+      webDistDir,
+      customStreamFn: (() => {
+        childTurnCallCount++;
+        const reply = `EXPLORE_RESULT_ROUND_${childTurnCallCount}`;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const msg = {
+            role: "assistant" as const,
+            content: [{ type: "text" as const, text: reply }],
+            api: "openai-completions" as const,
+            provider: "openai-compatible",
+            model: "cheap-model",
+            usage: {
+              input: 10,
+              output: 5,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 15,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: "stop" as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: "start", partial: { ...msg, content: [] } });
+          stream.push({ type: "text_start", contentIndex: 0, partial: msg });
+          stream.push({ type: "text_delta", contentIndex: 0, delta: reply, partial: msg });
+          stream.push({ type: "text_end", contentIndex: 0, content: reply, partial: msg });
+          stream.push({ type: "done", reason: "stop", message: msg });
+        });
+        return stream;
+      }) as StreamFn,
+    });
+
+    try {
+      const loginRes = await empRuntime.app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "emp-password-123" }),
+      });
+      expect(loginRes.status).toBe(200);
+      const cookies = loginRes.headers.getSetCookie?.() ?? [];
+      const cookieHeader = cookies.length > 0
+        ? cookies.map((c) => c.split(";")[0]).join("; ")
+        : (loginRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      const csrfToken = ((await loginRes.json()) as { csrfToken: string }).csrfToken;
+
+      const req = (path: string, init: RequestInit = {}) =>
+        empRuntime.app.request(path, {
+          ...init,
+          headers: {
+            Cookie: cookieHeader,
+            "X-CSRF-Token": csrfToken,
+            ...(init.headers as Record<string, string> | undefined),
+          },
+        });
+
+      // 1. Default employees MCP capability exists and is EMPTY
+      const ovRes = await req("/api/mcp/overview");
+      expect(ovRes.status).toBe(200);
+      const ovJson = (await ovRes.json()) as { servers: Array<{ slug: string; toolCount: number; tools: unknown[] }> };
+      const empSrv = ovJson.servers.find((s) => s.slug === "employees");
+      expect(empSrv).toBeTruthy();
+      expect(empSrv!.toolCount).toBe(0);
+      expect(empSrv!.tools.length).toBe(0);
+
+      // 2. Register project + AI employee role + dynamic employee MCP tool with multi-tags
+      const projRes = await req("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "emp-proj", path: empProjDir }),
+      });
+      expect(projRes.status).toBe(201);
+      const projId = ((await projRes.json()) as { id: number }).id;
+
+      const roleRes = await req("/api/roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "代码探索",
+          description: "快速只读搜索代码",
+          backend: "builtin",
+          model: "cheap-model",
+          systemPrompt: "你是代码探索专家，负责定位关键文件与调用链。",
+        }),
+      });
+      expect(roleRes.status).toBe(201);
+      const roleId = ((await roleRes.json()) as { id: number }).id;
+
+      const toolCreateRes = await req("/api/mcp/employee-tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          toolName: "explore",
+          roleId,
+          description: "跨多文件搜索代码时使用；读单个已知文件时不要使用。",
+          tags: ["编码类", "只读"],
+          timeoutSeconds: 60,
+        }),
+      });
+      expect(toolCreateRes.status).toBe(201);
+      const createdTool = (await toolCreateRes.json()) as { id: number; toolName: string; tags: string[] };
+      expect(createdTool.toolName).toBe("explore");
+      expect(createdTool.tags).toEqual(["编码类", "只读"]);
+
+      const tagsRes = await req("/api/mcp/tags");
+      const tagsJson = (await tagsRes.json()) as { tags: string[] };
+      expect(tagsJson.tags).toContain("编码类");
+      expect(tagsJson.tags).toContain("只读");
+
+      // 3. Create parent session with coding tag
+      const parentRes = await req(`/api/projects/${projId}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          backend: "builtin",
+          title: "Parent Coding Session",
+          mcpTags: ["编码类"],
+        }),
+      });
+      expect(parentRes.status).toBe(201);
+      const parentSess = ((await parentRes.json()) as { session: { id: string; mcpTags: string[] } }).session;
+      expect(parentSess.mcpTags).toEqual(["编码类"]);
+
+      // 4. Unified /mcp gateway scoping & hard anti-recursion checks
+      const { token: globalToken } = empRuntime.mcp.revealGatewayToken();
+      const mcpList = async (bearer: string) => {
+        const r = await empRuntime.app.request("/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        });
+        expect(r.status).toBe(200);
+        return ((await r.json()) as { result: { tools: Array<{ name: string; inputSchema: any }> } }).result.tools;
+      };
+
+      // Global token hides employee tools
+      const globalTools = await mcpList(globalToken);
+      expect(globalTools.some((t) => t.name === "explore")).toBe(false);
+
+      // Empty mcpTags returns empty list
+      const emptyScopedToken = empRuntime.mcp.createScopedToken({
+        sessionId: parentSess.id,
+        projectId: projId,
+        mcpTags: [],
+        isEmployeeChild: false,
+      });
+      expect((await mcpList(emptyScopedToken)).length).toBe(0);
+
+      // Non-matching tag hides explore
+      const officeScopedToken = empRuntime.mcp.createScopedToken({
+        sessionId: parentSess.id,
+        projectId: projId,
+        mcpTags: ["办公类"],
+        isEmployeeChild: false,
+      });
+      expect((await mcpList(officeScopedToken)).some((t) => t.name === "explore")).toBe(false);
+
+      // Matching tag exposes explore with minimal prompt + child_session_id schema
+      const codingScopedToken = empRuntime.mcp.createScopedToken({
+        sessionId: parentSess.id,
+        projectId: projId,
+        mcpTags: ["编码类"],
+        isEmployeeChild: false,
+      });
+      const codingTools = await mcpList(codingScopedToken);
+      const exploreSpec = codingTools.find((t) => t.name === "explore");
+      expect(exploreSpec).toBeTruthy();
+      expect(Object.keys(exploreSpec!.inputSchema.properties)).toEqual(["prompt", "child_session_id"]);
+
+      // Employee child scoped token STRICTLY hides explore (anti-recursion)
+      const childScopedToken = empRuntime.mcp.createScopedToken({
+        sessionId: "sess_fake_child",
+        projectId: projId,
+        mcpTags: ["编码类"],
+        isEmployeeChild: true,
+      });
+      expect((await mcpList(childScopedToken)).some((t) => t.name === "explore")).toBe(false);
+
+      // 5. Execute explore tool via /mcp gateway (round 1: new child session)
+      const call1Res = await empRuntime.app.request("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${codingScopedToken}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "explore", arguments: { prompt: "搜索登录鉴权代码" } },
+        }),
+      });
+      expect(call1Res.status).toBe(200);
+      const call1Json = (await call1Res.json()) as { result: { content: Array<{ text: string }>; isError: boolean } };
+      expect(call1Json.result.isError).toBe(false);
+      const payload1 = JSON.parse(call1Json.result.content[0]!.text) as {
+        child_session_id: string;
+        tool_name: string;
+        employee_name: string;
+        status: string;
+        summary: string;
+      };
+      expect(payload1.child_session_id).toMatch(/^sess_emp_/);
+      expect(payload1.tool_name).toBe("explore");
+      expect(payload1.employee_name).toBe("代码探索");
+      expect(payload1.status).toBe("completed");
+      expect(payload1.summary).toContain("EXPLORE_RESULT_ROUND_1");
+
+      // 6. Follow-up on same child session (round 2)
+      const call2Res = await empRuntime.app.request("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${codingScopedToken}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "explore",
+            arguments: { prompt: "再看看 CSRF 校验逻辑", child_session_id: payload1.child_session_id },
+          },
+        }),
+      });
+      expect(call2Res.status).toBe(200);
+      const call2Json = (await call2Res.json()) as { result: { content: Array<{ text: string }>; isError: boolean } };
+      const payload2 = JSON.parse(call2Json.result.content[0]!.text) as { child_session_id: string; summary: string };
+      expect(payload2.child_session_id).toBe(payload1.child_session_id);
+      expect(payload2.summary).toContain("EXPLORE_RESULT_ROUND_2");
+
+      // 7. Reject child-to-child recursion call via gateway
+      const recursiveCallRes = await empRuntime.app.request("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${childScopedToken}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: "explore", arguments: { prompt: "尝试套娃" } },
+        }),
+      });
+      expect(recursiveCallRes.status).toBe(200);
+      const recursiveJson = (await recursiveCallRes.json()) as { result: { isError: boolean } };
+      expect(recursiveJson.result.isError).toBe(true);
+
+      // 8. Child session is hidden from main/recent session lists & blocks manual follow-up
+      const listRes = await req(`/api/projects/${projId}/sessions`);
+      const listJson = (await listRes.json()) as { sessions: Array<{ id: string }> };
+      expect(listJson.sessions.some((s) => s.id === payload1.child_session_id)).toBe(false);
+
+      const recentRes = await req("/api/sessions/recent");
+      const recentJson = (await recentRes.json()) as { sessions: Array<{ id: string }> };
+      expect(recentJson.sessions.some((s) => s.id === payload1.child_session_id)).toBe(false);
+
+      const manualMsgRes = await req(`/api/projects/${projId}/sessions/${payload1.child_session_id}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "人工追问应该被拒绝" }),
+      });
+      expect(manualMsgRes.status).toBe(403);
+      const manualMsgErr = (await manualMsgRes.json()) as { code: string };
+      expect(manualMsgErr.code).toBe("child_session_read_only");
+
+      // 9. Summoned employee roster & read-only child history
+      const childrenRes = await req(`/api/projects/${projId}/sessions/${parentSess.id}/children`);
+      expect(childrenRes.status).toBe(200);
+      const childrenJson = (await childrenRes.json()) as {
+        children: Array<{ id: string; createdByTool: string; roleName: string; firstPrompt: string }>;
+        summonedEmployees: Array<{ toolName: string; roleName: string; sessionCount: number }>;
+      };
+      expect(childrenJson.children.length).toBe(1);
+      expect(childrenJson.children[0]!.id).toBe(payload1.child_session_id);
+      expect(childrenJson.children[0]!.firstPrompt).toContain("搜索登录鉴权代码");
+      expect(childrenJson.summonedEmployees.length).toBe(1);
+      expect(childrenJson.summonedEmployees[0]!.toolName).toBe("explore");
+      expect(childrenJson.summonedEmployees[0]!.roleName).toBe("代码探索");
+      expect(childrenJson.summonedEmployees[0]!.sessionCount).toBe(1);
+
+      const histRes = await req(
+        `/api/projects/${projId}/sessions/${parentSess.id}/children/${payload1.child_session_id}/history`,
+      );
+      expect(histRes.status).toBe(200);
+      const histJson = (await histRes.json()) as { events: Array<{ type: string; message?: { text: string } }> };
+      const texts = histJson.events
+        .filter((e) => e.type === "message" && e.message?.text)
+        .map((e) => e.message!.text);
+      expect(texts.some((t) => t.includes("EXPLORE_RESULT_ROUND_1"))).toBe(true);
+      expect(texts.some((t) => t.includes("EXPLORE_RESULT_ROUND_2"))).toBe(true);
+    } finally {
+      empRuntime.close();
+    }
+  });
+
+  test("19. Upgrading legacy v3 database without parent_session_id succeeds cleanly to v4", () => {
+    const legacyDir = join(tmpDir, "legacy_v3_db");
+    mkdirSync(legacyDir, { recursive: true });
+    const legacyDbPath = join(legacyDir, "platform.db");
+    const raw = new DatabaseSync(legacyDbPath);
+    raw.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        project_id INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'agent',
+        backend TEXT NOT NULL,
+        instance_id TEXT NOT NULL DEFAULT '',
+        native_session_id TEXT NOT NULL DEFAULT '',
+        worktree_id INTEGER NOT NULL DEFAULT 0,
+        title TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        thinking_level TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        permission_mode TEXT NOT NULL DEFAULT 'default',
+        execution_mode TEXT NOT NULL DEFAULT 'build',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE mcp_tool_configs (
+        server_slug TEXT NOT NULL,
+        raw_name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        alias TEXT NOT NULL DEFAULT '',
+        custom_description TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (server_slug, raw_name)
+      );
+      PRAGMA user_version = 3;
+    `);
+    raw.close();
+
+    const upgraded = createAppDb(legacyDir);
+    try {
+      const versionRow = upgraded.sqlite
+        .query<{ user_version: number }, []>("PRAGMA user_version;")
+        .get();
+      expect(Number(versionRow?.user_version)).toBe(4);
+
+      const sessionCols = upgraded.sqlite
+        .query<{ name: string }, []>("PRAGMA table_info(sessions);")
+        .all()
+        .map((c) => c.name);
+      expect(sessionCols).toContain("parent_session_id");
+      expect(sessionCols).toContain("session_kind");
+      expect(sessionCols).toContain("created_by_tool");
+      expect(sessionCols).toContain("role_id");
+      expect(sessionCols).toContain("mcp_tags_json");
+
+      const groupTaskCols = upgraded.sqlite
+        .query<{ name: string }, []>("PRAGMA table_info(group_tasks);")
+        .all()
+        .map((c) => c.name);
+      expect(groupTaskCols).not.toContain("parent_session_id");
+
+      const taskCols = upgraded.sqlite
+        .query<{ name: string }, []>("PRAGMA table_info(tasks);")
+        .all()
+        .map((c) => c.name);
+      expect(taskCols).not.toContain("parent_session_id");
+
+      const toolCfgCols = upgraded.sqlite
+        .query<{ name: string }, []>("PRAGMA table_info(mcp_tool_configs);")
+        .all()
+        .map((c) => c.name);
+      expect(toolCfgCols).toContain("tags_json");
+
+      const idx = upgraded.sqlite
+        .query<{ name: string }, []>("PRAGMA index_list(sessions);")
+        .all()
+        .map((i) => i.name);
+      expect(idx).toContain("idx_sessions_parent_id");
+    } finally {
+      upgraded.close();
+    }
   });
 });

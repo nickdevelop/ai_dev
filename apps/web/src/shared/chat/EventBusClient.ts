@@ -7,6 +7,7 @@ import {
 import type { StreamStatus } from './sessionLog'
 import type { StreamStore } from './sessionEventFrame'
 import { consumeEventFrame } from './sessionEventFrame'
+import { useWorkspaceDockStore } from '../../stores/workspaceDock'
 import { unifiedEventBus } from '../events/UnifiedEventBusClient'
 import type { EventEnvelope } from '../../api/events'
 
@@ -150,6 +151,11 @@ function getOrCreateSessionHandler(
 
       if (eventType === 'turn_changes') {
         store.applyTurnChanges?.(sessionId, raw)
+        return
+      }
+
+      if (eventType === 'child_session_updated') {
+        useWorkspaceDockStore().notifyChildSessionUpdated(sessionId)
         return
       }
 

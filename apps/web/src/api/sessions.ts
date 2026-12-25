@@ -45,9 +45,55 @@ export interface AgentSession {
   executionMode?: ExecutionMode
   status: SessionStatus
   turn: TurnState
+  parentSessionId?: string
+  sessionKind?: 'normal' | 'employee_child'
+  createdByTool?: string
+  roleId?: number
+  mcpTags?: string[]
   capabilities: Capabilities
   createdAt: string
   updatedAt: string
+}
+
+export interface ChildSessionSummary {
+  id: string
+  parentSessionId: string
+  createdByTool: string
+  roleId: number
+  roleName: string
+  roleIcon?: string
+  roleColor?: string
+  backend: BackendId | string
+  model?: string
+  title?: string
+  status: SessionStatus
+  turn: TurnState
+  firstPrompt: string
+  lastSummary: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SummonedEmployee {
+  toolName: string
+  roleId: number
+  roleName: string
+  roleIcon?: string
+  roleColor?: string
+  backend: BackendId | string
+  model?: string
+  sessionCount: number
+  runningCount: number
+  lastActiveAt: string
+}
+
+export interface ChildSessionsResponse {
+  children: ChildSessionSummary[]
+  summonedEmployees: SummonedEmployee[]
+}
+
+export interface ChildSessionHistoryResponse extends SessionHistory {
+  session: AgentSession & { roleName?: string }
 }
 
 // Mirrors #/components/schemas/AgentSessionList.
@@ -92,6 +138,7 @@ export interface CreateSessionBody {
   executionMode?: ExecutionMode
   images?: ImageAttachment[]
   draftId?: string
+  mcpTags?: string[]
 }
 
 export interface PrewarmSessionBody {
@@ -330,6 +377,31 @@ export function getSessionHistory(
   const query = params.toString()
   return get<SessionHistory>(
     `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/history${query ? `?${query}` : ''}`,
+  )
+}
+
+export function listChildSessions(
+  projectId: number,
+  sessionId: string,
+): Promise<ChildSessionsResponse> {
+  return get<ChildSessionsResponse>(
+    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/children`,
+  )
+}
+
+export function getChildSessionHistory(
+  projectId: number,
+  sessionId: string,
+  childId: string,
+  options?: SessionHistoryOptions,
+): Promise<ChildSessionHistoryResponse> {
+  const params = new URLSearchParams()
+  if (options?.limit !== undefined && options.limit > 0) {
+    params.set('limit', String(options.limit))
+  }
+  const query = params.toString()
+  return get<ChildSessionHistoryResponse>(
+    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/children/${encodeURIComponent(childId)}/history${query ? `?${query}` : ''}`,
   )
 }
 

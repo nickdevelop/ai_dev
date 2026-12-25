@@ -1,7 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { whichBinary } from "../../infra/runtime.ts";
 import { and, eq } from "drizzle-orm";
 import {
+  agentRoles,
+  employeeMcpTools,
   getAppConfig,
   mcpServers,
   mcpToolConfigs,
@@ -10,6 +12,11 @@ import {
 } from "../../db/index.ts";
 import { maskSecret, type SecretCipher } from "../../infra/crypto.ts";
 
+export const EMPLOYEE_MCP_SERVER_SLUG = "employees";
+const TOOL_NAME_REGEX = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const EMPLOYEE_TOOL_GUIDANCE_SUFFIX =
+  "\n\n[委派与追问规则] 仅当新问题强依赖上一轮子会话上下文时才传入 child_session_id 进行追问；若任务相对独立或与前文无关，请留空以新建子会话。";
+
 export interface McpToolSummary {
   name: string;
   rawName: string;
@@ -17,12 +24,107 @@ export interface McpToolSummary {
   description?: string;
   rawDescription?: string;
   customDescription?: string;
+  tags: string[];
   inputSchema?: unknown;
   readOnly: boolean;
   enabled: boolean;
   serverSlug: string;
   kind: string;
+  employeeToolId?: number;
+  roleId?: number;
+  roleName?: string;
+  roleBackend?: string;
+  roleModel?: string;
+  timeoutSeconds?: number;
 }
+
+export interface EmployeeMcpToolDto {
+  id: number;
+  toolName: string;
+  roleId: number;
+  roleName: string;
+  roleBackend: string;
+  roleModel: string;
+  roleIcon?: string;
+  roleColor?: string;
+  description: string;
+  enabled: boolean;
+  tags: string[];
+  timeoutSeconds: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeeMcpToolInput {
+  toolName?: string;
+  roleId?: number;
+  description?: string;
+  enabled?: boolean;
+  tags?: string[];
+  timeoutSeconds?: number;
+}
+
+export interface McpSessionScope {
+  mode: "session";
+  sessionId: string;
+  projectId: number;
+  worktreeId?: number;
+  mcpTags: string[];
+  isEmployeeChild: boolean;
+}
+
+export interface McpCallContext {
+  sessionId?: string;
+  projectId?: number;
+  worktreeId?: number;
+  mcpTags?: string[];
+  isEmployeeChild?: boolean;
+  fromGlobalToken?: boolean;
+}
+
+export type EmployeeToolExecutor = (
+  tool: EmployeeMcpToolDto,
+  args: Record<string, unknown>,
+  context: McpCallContext,
+) => Promise<unknown>;
+
+function normalizeTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const tag = item.trim().slice(0, 32);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
+}
+
+function parseTagsJson(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    return normalizeTags(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export const EMPLOYEE_TOOL_INPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    prompt: {
+      type: "string",
+      description: "交给该 AI 员工的任务描述或追问内容",
+    },
+    child_session_id: {
+      type: "string",
+      description: "可选：仅当新问题强依赖上一轮子会话上下文时传入；无关任务请留空以新建子会话",
+    },
+  },
+  required: ["prompt"],
+};
 
 export interface McpServerDto {
   id: number;
@@ -100,6 +202,7 @@ export interface EnabledMcpTool {
   rawName: string;
   exposedName: string;
   description: string;
+  tags: string[];
   inputSchema: Record<string, unknown>;
 }
 
@@ -112,15 +215,77 @@ export interface AcpMcpServerSpec {
 
 export class McpService {
   private platformProviders = new Map<string, PlatformToolProvider>();
+  private employeeExecutor?: EmployeeToolExecutor;
 
   registerPlatformProvider(provider: PlatformToolProvider): void {
     this.platformProviders.set(provider.slug, provider);
+  }
+
+  setEmployeeToolExecutor(executor: EmployeeToolExecutor): void {
+    this.employeeExecutor = executor;
   }
 
   constructor(
     private appDb: AppDb,
     private cipher: SecretCipher,
   ) {}
+
+  private deriveScopedKey(gatewayToken: string): Buffer {
+    return createHmac("sha256", gatewayToken).update("dev-platform-mcp-session-scope-v1").digest();
+  }
+
+  createScopedToken(scope: Omit<McpSessionScope, "mode">): string {
+    const auth = this.getGatewayAuthConfig();
+    if (!auth.token) {
+      throw new Error("MCP gateway authentication token is unavailable");
+    }
+    const payload: McpSessionScope = {
+      mode: "session",
+      sessionId: scope.sessionId,
+      projectId: scope.projectId,
+      ...(scope.worktreeId ? { worktreeId: scope.worktreeId } : {}),
+      mcpTags: normalizeTags(scope.mcpTags),
+      isEmployeeChild: Boolean(scope.isEmployeeChild),
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const sig = createHmac("sha256", this.deriveScopedKey(auth.token))
+      .update(encoded)
+      .digest("base64url");
+    return `mcs_${encoded}.${sig}`;
+  }
+
+  verifyScopedToken(token: string): McpSessionScope | null {
+    if (!token.startsWith("mcs_")) return null;
+    const auth = this.getGatewayAuthConfig();
+    if (!auth.token || auth.tokenError) return null;
+    const rest = token.slice(4);
+    const dot = rest.indexOf(".");
+    if (dot <= 0) return null;
+    const encoded = rest.slice(0, dot);
+    const sig = rest.slice(dot + 1);
+    const expected = createHmac("sha256", this.deriveScopedKey(auth.token))
+      .update(encoded)
+      .digest("base64url");
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as McpSessionScope;
+      if (parsed?.mode !== "session" || !parsed.sessionId || !Number.isInteger(parsed.projectId)) {
+        return null;
+      }
+      return {
+        mode: "session",
+        sessionId: String(parsed.sessionId),
+        projectId: Number(parsed.projectId),
+        worktreeId: parsed.worktreeId ? Number(parsed.worktreeId) : undefined,
+        mcpTags: normalizeTags(parsed.mcpTags),
+        isEmployeeChild: Boolean(parsed.isEmployeeChild),
+      };
+    } catch {
+      return null;
+    }
+  }
 
   private getGatewayConfig(): GatewayConfig {
     const existing = getAppConfig<GatewayConfig | null>(this.appDb, "mcp.gateway", null);
@@ -264,6 +429,7 @@ export class McpService {
           description: cfg?.customDescription || t.description,
           rawDescription: t.description,
           customDescription: cfg?.customDescription || undefined,
+          tags: parseTagsJson(cfg?.tagsJson),
           inputSchema: t.inputSchema,
           readOnly: false,
           enabled: serverEnabled ? (cfg ? cfg.enabled : true) : false,
@@ -287,6 +453,45 @@ export class McpService {
         enabledToolCount: serverEnabled ? tools.filter((t) => t.enabled).length : 0,
       });
     }
+
+    // Dynamic built-in capability: AI 员工 MCP 能力（默认为空，按需映射工具）
+    const empEnabled = builtinEnabledMap[EMPLOYEE_MCP_SERVER_SLUG] !== false;
+    const empTools = this.listEmployeeTools();
+    const empToolSummaries: McpToolSummary[] = empTools.map((et) => ({
+      name: et.toolName,
+      rawName: et.toolName,
+      description: `${et.description || `委派任务给 AI 员工「${et.roleName}」`}${EMPLOYEE_TOOL_GUIDANCE_SUFFIX}`,
+      rawDescription: et.description || `委派任务给 AI 员工「${et.roleName}」`,
+      customDescription: et.description || undefined,
+      tags: et.tags,
+      inputSchema: EMPLOYEE_TOOL_INPUT_SCHEMA,
+      readOnly: false,
+      enabled: empEnabled ? et.enabled : false,
+      serverSlug: EMPLOYEE_MCP_SERVER_SLUG,
+      kind: "builtin",
+      employeeToolId: et.id,
+      roleId: et.roleId,
+      roleName: et.roleName,
+      roleBackend: et.roleBackend,
+      roleModel: et.roleModel,
+      timeoutSeconds: et.timeoutSeconds,
+    }));
+    builtinDtos.push({
+      id: syntheticId--,
+      kind: "builtin",
+      slug: EMPLOYEE_MCP_SERVER_SLUG,
+      name: "AI 员工",
+      description: "默认为空；可动态创建定制 MCP 工具并映射到指定 AI 员工，支持受控追问与硬性防套娃。",
+      transport: "http",
+      enabled: empEnabled,
+      hasEnvSecrets: false,
+      hasHeaderSecrets: false,
+      status: empEnabled ? "connected" : "disabled",
+      tools: empToolSummaries,
+      toolCount: empToolSummaries.length,
+      enabledToolCount: empEnabled ? empToolSummaries.filter((t) => t.enabled).length : 0,
+    });
+
     return [...builtinDtos, ...externalDtos];
   }
 
@@ -300,30 +505,200 @@ export class McpService {
   }
 
   setBuiltinServerEnabled(slug: string, enabled: boolean): McpServerDto | null {
-    if (!this.platformProviders.has(slug)) return null;
+    if (!this.platformProviders.has(slug) && slug !== EMPLOYEE_MCP_SERVER_SLUG) return null;
     const map = { ...this.getBuiltinEnabledMap(), [slug]: Boolean(enabled) };
     setAppConfig(this.appDb, "mcp.builtin_enabled", map);
     return this.listServers().find((s) => s.slug === slug) ?? null;
   }
 
-  getEnabledTools(opts?: { allowedServerSlugs?: string[] }): EnabledMcpTool[] {
-    const allowed =
+  getAllTags(): string[] {
+    const tagSet = new Set<string>();
+    const cfgRows = this.appDb.db.select().from(mcpToolConfigs).all();
+    for (const row of cfgRows) {
+      for (const tag of parseTagsJson(row.tagsJson)) {
+        tagSet.add(tag);
+      }
+    }
+    const empRows = this.appDb.db.select().from(employeeMcpTools).all();
+    for (const row of empRows) {
+      for (const tag of parseTagsJson(row.tagsJson)) {
+        tagSet.add(tag);
+      }
+    }
+    return [...tagSet].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }
+
+  listEmployeeTools(): EmployeeMcpToolDto[] {
+    const rows = this.appDb.db.select().from(employeeMcpTools).all();
+    const roleRows = this.appDb.db.select().from(agentRoles).all();
+    const roleMap = new Map(roleRows.map((r) => [r.id, r]));
+    rows.sort((a, b) => a.id - b.id);
+    return rows.map((row) => {
+      const role = roleMap.get(row.roleId);
+      return {
+        id: row.id,
+        toolName: row.toolName,
+        roleId: row.roleId,
+        roleName: role?.name ?? `#${row.roleId}`,
+        roleBackend: role?.backend ?? "builtin",
+        roleModel: role?.model ?? "",
+        ...(role?.icon ? { roleIcon: role.icon } : {}),
+        ...(role?.color ? { roleColor: role.color } : {}),
+        description: row.description,
+        enabled: row.enabled,
+        tags: parseTagsJson(row.tagsJson),
+        timeoutSeconds: row.timeoutSeconds,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      };
+    });
+  }
+
+  getEmployeeToolByName(toolName: string): EmployeeMcpToolDto | null {
+    const list = this.listEmployeeTools();
+    return list.find((t) => t.toolName === toolName) ?? null;
+  }
+
+  createEmployeeTool(input: EmployeeMcpToolInput): EmployeeMcpToolDto {
+    const toolName = String(input.toolName ?? "").trim();
+    if (!TOOL_NAME_REGEX.test(toolName)) {
+      throw new Error("工具名须以字母开头，仅支持字母、数字、_ 与 -（最多 64 位）");
+    }
+    const roleId = Number(input.roleId);
+    if (!Number.isInteger(roleId) || roleId <= 0) {
+      throw new Error("请选择有效的 AI 员工");
+    }
+    const role = this.appDb.db.select().from(agentRoles).where(eq(agentRoles.id, roleId)).get();
+    if (!role) {
+      throw new Error("role_not_found");
+    }
+    const dup = this.appDb.db
+      .select()
+      .from(employeeMcpTools)
+      .where(eq(employeeMcpTools.toolName, toolName))
+      .get();
+    if (dup) {
+      throw new Error("already_exists");
+    }
+    const now = new Date().toISOString();
+    const timeoutRaw = Number(input.timeoutSeconds ?? 300);
+    const timeoutSeconds = Number.isFinite(timeoutRaw)
+      ? Math.min(1800, Math.max(15, Math.round(timeoutRaw)))
+      : 300;
+    const inserted = this.appDb.db
+      .insert(employeeMcpTools)
+      .values({
+        toolName,
+        roleId,
+        description: (input.description ?? "").trim(),
+        enabled: input.enabled ?? true,
+        tagsJson: JSON.stringify(normalizeTags(input.tags)),
+        timeoutSeconds,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    return this.listEmployeeTools().find((t) => t.id === inserted.id)!;
+  }
+
+  updateEmployeeTool(id: number, input: EmployeeMcpToolInput): EmployeeMcpToolDto | null {
+    const existing = this.appDb.db
+      .select()
+      .from(employeeMcpTools)
+      .where(eq(employeeMcpTools.id, id))
+      .get();
+    if (!existing) return null;
+
+    const toolName = input.toolName !== undefined ? input.toolName.trim() : existing.toolName;
+    if (!TOOL_NAME_REGEX.test(toolName)) {
+      throw new Error("工具名须以字母开头，仅支持字母、数字、_ 与 -（最多 64 位）");
+    }
+    if (toolName !== existing.toolName) {
+      const dup = this.appDb.db
+        .select()
+        .from(employeeMcpTools)
+        .where(eq(employeeMcpTools.toolName, toolName))
+        .get();
+      if (dup && dup.id !== id) {
+        throw new Error("already_exists");
+      }
+    }
+
+    const roleId = input.roleId !== undefined ? Number(input.roleId) : existing.roleId;
+    if (!Number.isInteger(roleId) || roleId <= 0) {
+      throw new Error("请选择有效的 AI 员工");
+    }
+    const role = this.appDb.db.select().from(agentRoles).where(eq(agentRoles.id, roleId)).get();
+    if (!role) {
+      throw new Error("role_not_found");
+    }
+
+    const timeoutRaw = input.timeoutSeconds !== undefined ? Number(input.timeoutSeconds) : existing.timeoutSeconds;
+    const timeoutSeconds = Number.isFinite(timeoutRaw)
+      ? Math.min(1800, Math.max(15, Math.round(timeoutRaw)))
+      : existing.timeoutSeconds;
+
+    this.appDb.db
+      .update(employeeMcpTools)
+      .set({
+        toolName,
+        roleId,
+        description: input.description !== undefined ? input.description.trim() : existing.description,
+        enabled: input.enabled !== undefined ? Boolean(input.enabled) : existing.enabled,
+        tagsJson: input.tags !== undefined ? JSON.stringify(normalizeTags(input.tags)) : existing.tagsJson,
+        timeoutSeconds,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(employeeMcpTools.id, id))
+      .run();
+
+    return this.listEmployeeTools().find((t) => t.id === id) ?? null;
+  }
+
+  deleteEmployeeTool(id: number): boolean {
+    const res = this.appDb.db
+      .delete(employeeMcpTools)
+      .where(eq(employeeMcpTools.id, id))
+      .returning()
+      .all();
+    return res.length > 0;
+  }
+
+  getEnabledTools(opts?: {
+    allowedServerSlugs?: string[];
+    allowedTags?: string[];
+    requireExplicitTags?: boolean;
+    excludeEmployeeTools?: boolean;
+  }): EnabledMcpTool[] {
+    if (opts?.requireExplicitTags && (!opts.allowedTags || opts.allowedTags.length === 0)) {
+      return [];
+    }
+    const allowedServers =
       opts?.allowedServerSlugs && opts.allowedServerSlugs.length > 0
         ? new Set(opts.allowedServerSlugs)
+        : null;
+    const allowedTagSet =
+      opts?.allowedTags && opts.allowedTags.length > 0
+        ? new Set(normalizeTags(opts.allowedTags))
         : null;
     const servers = this.listServers();
     const out: EnabledMcpTool[] = [];
     for (const srv of servers) {
       if (!srv.enabled) continue;
-      if (allowed && !allowed.has(srv.slug)) continue;
+      if (opts?.excludeEmployeeTools && srv.slug === EMPLOYEE_MCP_SERVER_SLUG) continue;
+      if (allowedServers && !allowedServers.has(srv.slug)) continue;
       for (const tool of srv.tools) {
         if (!tool.enabled) continue;
+        const tags = tool.tags ?? [];
+        if (allowedTagSet && !tags.some((tag) => allowedTagSet.has(tag))) continue;
         out.push({
           serverSlug: srv.slug,
           kind: srv.kind === "builtin" ? "builtin" : "external",
           rawName: tool.rawName,
           exposedName: tool.name || tool.rawName,
           description: tool.description || "",
+          tags,
           inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {
             type: "object",
             properties: {},
@@ -334,11 +709,42 @@ export class McpService {
     return out;
   }
 
-  async callTool(exposedName: string, args: Record<string, unknown>): Promise<unknown> {
-    const enabled = this.getEnabledTools();
+  async callTool(
+    exposedName: string,
+    args: Record<string, unknown>,
+    context?: McpCallContext,
+  ): Promise<unknown> {
+    const hasSessionContext = Boolean(context?.sessionId && context?.projectId);
+    const filterOpts = hasSessionContext
+      ? {
+          allowedTags: context?.mcpTags ?? [],
+          requireExplicitTags: true,
+          excludeEmployeeTools: Boolean(context?.isEmployeeChild),
+        }
+      : {
+          excludeEmployeeTools: true,
+        };
+    const enabled = this.getEnabledTools(filterOpts);
     const target = enabled.find((t) => t.exposedName === exposedName || t.rawName === exposedName);
     if (!target) {
-      throw new Error(`MCP tool not found or disabled: ${exposedName}`);
+      throw new Error(`MCP tool not found, disabled, or not allowed in current session: ${exposedName}`);
+    }
+
+    if (target.serverSlug === EMPLOYEE_MCP_SERVER_SLUG) {
+      if (!hasSessionContext || !context?.sessionId || !context?.projectId) {
+        throw new Error("Employee MCP tools require an active parent session context");
+      }
+      if (context.isEmployeeChild) {
+        throw new Error("Employee child sessions are strictly forbidden from calling employee MCP tools");
+      }
+      if (!this.employeeExecutor) {
+        throw new Error("Employee MCP tool executor is not configured");
+      }
+      const empTool = this.getEmployeeToolByName(target.rawName);
+      if (!empTool || !empTool.enabled) {
+        throw new Error(`Employee MCP tool unavailable: ${target.rawName}`);
+      }
+      return await this.employeeExecutor(empTool, args ?? {}, context);
     }
 
     if (target.kind === "builtin") {
@@ -391,20 +797,45 @@ export class McpService {
     return data.result;
   }
 
-  getAcpMcpServers(baseUrl: string): AcpMcpServerSpec[] {
+  getAcpMcpServers(
+    baseUrl: string,
+    scope?: Omit<McpSessionScope, "mode">,
+  ): AcpMcpServerSpec[] {
     const cfg = this.getGatewayAuthConfig();
-    if (!cfg.enabled) return [];
-    const tools = this.getEnabledTools();
-    if (tools.length === 0) return [];
+    if (!cfg.enabled || !cfg.token) return [];
     const cleanBase = baseUrl.replace(/\/+$/, "");
+
+    if (scope) {
+      const normalizedTags = normalizeTags(scope.mcpTags);
+      if (normalizedTags.length === 0) return [];
+      const tools = this.getEnabledTools({
+        allowedTags: normalizedTags,
+        requireExplicitTags: true,
+        excludeEmployeeTools: Boolean(scope.isEmployeeChild),
+      });
+      if (tools.length === 0) return [];
+      const scopedToken = this.createScopedToken({
+        ...scope,
+        mcpTags: normalizedTags,
+      });
+      return [
+        {
+          type: "http",
+          name: "dev-platform",
+          url: `${cleanBase}/mcp`,
+          headers: [{ name: "Authorization", value: `Bearer ${scopedToken}` }],
+        },
+      ];
+    }
+
+    const tools = this.getEnabledTools({ excludeEmployeeTools: true });
+    if (tools.length === 0) return [];
     return [
       {
         type: "http",
         name: "dev-platform",
         url: `${cleanBase}/mcp`,
-        headers: cfg.token
-          ? [{ name: "Authorization", value: `Bearer ${cfg.token}` }]
-          : [],
+        headers: [{ name: "Authorization", value: `Bearer ${cfg.token}` }],
       },
     ];
   }
@@ -573,8 +1004,30 @@ export class McpService {
 
   updateToolConfig(
     slug: string,
-    input: { rawName: string; enabled?: boolean; alias?: string; description?: string },
+    input: {
+      rawName: string;
+      enabled?: boolean;
+      alias?: string;
+      description?: string;
+      tags?: string[];
+    },
   ): McpServerDto | null {
+    if (slug === EMPLOYEE_MCP_SERVER_SLUG) {
+      const emp = this.getEmployeeToolByName(input.rawName);
+      if (!emp) return null;
+      const serverEnabled = this.getBuiltinEnabledMap()[EMPLOYEE_MCP_SERVER_SLUG] !== false;
+      if (!serverEnabled && input.enabled === true) {
+        throw new Error("所属能力已停用，请先启用该能力后再开启工具");
+      }
+      this.updateEmployeeTool(emp.id, {
+        ...(input.alias?.trim() ? { toolName: input.alias.trim() } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.tags !== undefined ? { tags: input.tags } : {}),
+      });
+      return this.listServers().find((s) => s.slug === EMPLOYEE_MCP_SERVER_SLUG) ?? null;
+    }
+
     const srv = this.appDb.db.select().from(mcpServers).where(eq(mcpServers.slug, slug)).get();
     const isBuiltin = !srv && this.platformProviders.has(slug);
     if (!srv && !isBuiltin) return null;
@@ -600,6 +1053,7 @@ export class McpService {
           alias: input.alias !== undefined ? input.alias : existing.alias,
           customDescription:
             input.description !== undefined ? input.description : existing.customDescription,
+          tagsJson: input.tags !== undefined ? JSON.stringify(normalizeTags(input.tags)) : existing.tagsJson,
         })
         .where(and(eq(mcpToolConfigs.serverSlug, slug), eq(mcpToolConfigs.rawName, input.rawName)))
         .run();
@@ -612,6 +1066,7 @@ export class McpService {
           enabled: input.enabled ?? true,
           alias: input.alias ?? "",
           customDescription: input.description ?? "",
+          tagsJson: JSON.stringify(normalizeTags(input.tags)),
         })
         .run();
     }
@@ -669,6 +1124,7 @@ export class McpService {
         description: ov?.customDescription || t.description || "",
         rawDescription: t.description || "",
         customDescription: ov?.customDescription || undefined,
+        tags: parseTagsJson(ov?.tagsJson),
         inputSchema: t.inputSchema,
         readOnly: Boolean(t.readOnly),
         enabled: r.enabled ? (ov ? ov.enabled : true) : false,
