@@ -219,6 +219,10 @@ export const useSessionsStore = defineStore('sessions', {
     // The code of the last API failure, so a view can act on a specific
     // refusal (the service is down) instead of recognising its own copy.
     errorCode: '',
+    // Dedicated error state for NewSessionPanel's createSession action so
+    // failures from other session views never leak into the composer.
+    createError: '',
+    createErrorCode: '',
     // Sequence number of the latest project-list request; a response that
     // arrives after a newer request was issued is discarded.
     listRequest: 0,
@@ -377,10 +381,12 @@ export const useSessionsStore = defineStore('sessions', {
         if (this.projectId === projectId) this.sessions = list.sessions
         this.sessionsByProject[projectId] = list.sessions
         this.error = ''
+        this.errorCode = ''
       } catch (error) {
         if (error instanceof UnauthorizedError) return
         if (request !== this.listRequest) return
         this.error = describeApiError(error)
+        this.errorCode = ''
       } finally {
         if (request === this.listRequest) this.loading = false
       }
@@ -411,6 +417,8 @@ export const useSessionsStore = defineStore('sessions', {
       body: CreateSessionBody,
       options?: { userMessage?: string },
     ) {
+      this.createError = ''
+      this.createErrorCode = ''
       try {
         const result = await createProjectSession(projectId, body)
         const created = result?.session ?? null
@@ -423,6 +431,8 @@ export const useSessionsStore = defineStore('sessions', {
           this.revision++
           this.error = ''
           this.errorCode = ''
+          this.createError = ''
+          this.createErrorCode = ''
         }
         // The model chosen on the new-session form is the session's starting
         // model: remember it so the composer shows it before the agent's first
@@ -462,8 +472,12 @@ export const useSessionsStore = defineStore('sessions', {
         return created
       } catch (error) {
         if (error instanceof UnauthorizedError) return null
-        this.error = describeApiError(error)
-        this.errorCode = error instanceof ApiError ? error.code : ''
+        const msg = describeApiError(error)
+        const code = error instanceof ApiError ? error.code : ''
+        this.error = msg
+        this.errorCode = code
+        this.createError = msg
+        this.createErrorCode = code
         return null
       }
     },
@@ -477,6 +491,7 @@ export const useSessionsStore = defineStore('sessions', {
       } catch (error) {
         if (error instanceof UnauthorizedError) return false
         this.error = describeApiError(error)
+        this.errorCode = ''
         return false
       }
       this.unsubscribe(sessionId)
@@ -511,6 +526,7 @@ export const useSessionsStore = defineStore('sessions', {
       this.recentSessions = this.recentSessions.filter((entry) => entry.id !== sessionId)
       forgetResumePosition(sessionId)
       this.error = ''
+      this.errorCode = ''
       return true
     },
 
@@ -753,6 +769,7 @@ export const useSessionsStore = defineStore('sessions', {
       } catch (error) {
         if (error instanceof UnauthorizedError) return false
         this.error = describeApiError(error)
+        this.errorCode = ''
         return false
       }
     },
@@ -782,6 +799,7 @@ export const useSessionsStore = defineStore('sessions', {
       } catch (error) {
         if (error instanceof UnauthorizedError) return false
         this.error = describeApiError(error)
+        this.errorCode = ''
         return false
       }
     },
@@ -1221,10 +1239,12 @@ export const useSessionsStore = defineStore('sessions', {
           }
         }
         this.error = ''
+        this.errorCode = ''
         return updated
       } catch (error) {
         if (error instanceof UnauthorizedError) return null
         this.error = describeApiError(error)
+        this.errorCode = ''
         return null
       }
     },
@@ -1279,11 +1299,13 @@ export const useSessionsStore = defineStore('sessions', {
             entry.id === sessionId ? keepSettledTurn(entry, interrupted) : entry,
           )
           this.error = ''
+          this.errorCode = ''
         }
         return interrupted
       } catch (error) {
         if (error instanceof UnauthorizedError) return null
         this.error = describeApiError(error)
+        this.errorCode = ''
         return null
       }
     },
@@ -1297,11 +1319,13 @@ export const useSessionsStore = defineStore('sessions', {
         if (stopped) {
           this.sessions = this.sessions.map((entry) => (entry.id === sessionId ? stopped : entry))
           this.error = ''
+          this.errorCode = ''
         }
         return stopped
       } catch (error) {
         if (error instanceof UnauthorizedError) return null
         this.error = describeApiError(error)
+        this.errorCode = ''
         return null
       }
     },

@@ -256,7 +256,9 @@ watch(
 )
 
 onActivated(() => {
-  // 单个缓存实例被复用时，以全局草稿中的项目与输入内容为准。
+  // 单个缓存实例被复用时，以全局草稿中的项目与输入内容为准，并清除上次残留的创建错误。
+  sessions.createError = ''
+  sessions.createErrorCode = ''
   const draft = draftsStore.getNewSessionDraft(null)
   const cachedProjectId = draft.projectId ?? null
   if (cachedProjectId !== selectedProjectId.value) {
@@ -1436,10 +1438,10 @@ async function createSession() {
 
         <!-- A refused session usually means the machine-wide service is not running.
              The platform will not start it for you, so the refusal says where to. -->
-        <p v-if="sessions.error" class="page-error" role="alert" data-test="new-session-error">
-          {{ sessions.error }}
+        <p v-if="sessions.createError" class="page-error" role="alert" data-test="new-session-error">
+          {{ sessions.createError }}
           <RouterLink
-            v-if="sessions.errorCode === 'service_not_running'"
+            v-if="sessions.createErrorCode === 'service_not_running'"
             :to="{ name: 'agents' }"
             data-test="new-session-service-link"
             >前往 Agent 配置</RouterLink

@@ -114,6 +114,23 @@ interface ExchangeResult {
   parseError?: boolean
 }
 
+function logInvalidResponse(
+  method: string,
+  path: string,
+  status: number,
+  contentType: string,
+  rawBody: string,
+): void {
+  console.warn('[api] invalid JSON response', {
+    method,
+    path,
+    status,
+    contentType,
+    bodyLength: rawBody.length,
+    bodyPreview: rawBody.slice(0, 120),
+  })
+}
+
 function exchangeXHR(
   method: string,
   path: string,
@@ -159,6 +176,13 @@ function exchangeXHR(
         // A non-JSON or truncated body carries no error code; flag it so
         // unwrap() never hands null to callers as a successful 2xx DTO.
         parseError = true
+        logInvalidResponse(
+          method,
+          `/api${path}`,
+          xhr.status,
+          xhr.getResponseHeader('content-type') || '',
+          xhr.responseText,
+        )
       }
       resolve({ status: xhr.status, payload, parseError })
     }
@@ -206,12 +230,20 @@ async function exchange(
 
   let payload: unknown = null
   let parseError = false
+  const rawText = await response.text()
   try {
-    payload = await response.json()
+    payload = JSON.parse(rawText)
   } catch {
     // A non-JSON or truncated body carries no error code; flag it so
     // unwrap() never hands null to callers as a successful 2xx DTO.
     parseError = true
+    logInvalidResponse(
+      method,
+      `/api${path}`,
+      response.status,
+      response.headers.get('content-type') || '',
+      rawText,
+    )
   }
   return { status: response.status, payload, parseError }
 }
