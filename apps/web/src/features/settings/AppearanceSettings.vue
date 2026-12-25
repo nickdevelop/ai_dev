@@ -3,13 +3,20 @@
 // - section="appearance": theme palette, font size tier, built-in font info
 // - section="writing": PlantUML render mode & server URL, prompt polish toggle & model
 // - section="all" (default): renders both sections for standalone route compatibility
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElMessage } from 'element-plus'
 import { useSettingsStore } from '../../stores/settings'
 import { useModelsStore } from '../../stores/models'
 import { modelOptionsById } from '../../shared/utils/modelOptions'
-import { fontSizes, resolveFontSizeKey, themes } from '../../theme/presets'
+import {
+  CHAT_MAX_WIDTH_MAX,
+  CHAT_MAX_WIDTH_MIN,
+  clampChatMaxWidth,
+  fontSizes,
+  resolveFontSizeKey,
+  themes,
+} from '../../theme/presets'
 
 const props = withDefaults(
   defineProps<{
@@ -62,6 +69,24 @@ watch(promptPolishError, (message) => {
 const themeKey = computed(() => appearance.value.theme)
 const fontSizeKey = computed(() => resolveFontSizeKey(appearance.value.fontSize))
 const plantumlMode = computed(() => appearance.value.plantumlMode || 'local')
+const chatMaxWidthInput = ref(String(clampChatMaxWidth(appearance.value.chatMaxWidth)))
+
+watch(
+  () => appearance.value.chatMaxWidth,
+  (val) => {
+    chatMaxWidthInput.value = String(clampChatMaxWidth(val))
+  },
+)
+
+function onChatMaxWidthCommit() {
+  const raw = chatMaxWidthInput.value.trim()
+  const current = clampChatMaxWidth(appearance.value.chatMaxWidth)
+  const next = raw === '' ? current : clampChatMaxWidth(raw)
+  chatMaxWidthInput.value = String(next)
+  if (next !== current) {
+    void settings.saveAppearance({ chatMaxWidth: next })
+  }
+}
 
 function onThemeChange(key: string | number | boolean | undefined) {
   if (String(key) !== appearance.value.theme) void settings.saveAppearance({ theme: String(key) })
@@ -198,6 +223,28 @@ async function onPromptPolishModelChange(value: number | undefined) {
                 {{ opt.label }}
               </el-radio>
             </el-radio-group>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-row-meta">
+            <h2 id="appearance-chat-width-title" class="surface-card-title">会话内容最大宽度</h2>
+            <p class="surface-card-desc">限制消息流与底部输入区的最大宽度（600～960 px），不影响会话顶栏</p>
+          </div>
+          <div class="setting-row-control">
+            <el-input
+              v-model="chatMaxWidthInput"
+              type="number"
+              class="chat-max-width-input font-mono"
+              :min="CHAT_MAX_WIDTH_MIN"
+              :max="CHAT_MAX_WIDTH_MAX"
+              step="10"
+              aria-label="会话内容最大宽度（px）"
+              data-test="chat-max-width-input"
+              @blur="onChatMaxWidthCommit"
+              @keydown.enter.prevent="onChatMaxWidthCommit"
+            >
+              <template #append>px</template>
+            </el-input>
           </div>
         </div>
         <div class="setting-row">
@@ -478,6 +525,10 @@ async function onPromptPolishModelChange(value: number | undefined) {
 .font-size-option {
   justify-content: center;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.chat-max-width-input {
+  width: 140px;
 }
 
 .plantuml-url-input {

@@ -224,7 +224,7 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` / `PUT` | `/api/settings/model-defaults` | 读取 / 更新全局默认模型思考级别（`{ defaultThinkingLevel }`，`pi-code` 与 `pi-chat` 共用，默认 `"medium"`） |
-| `GET` / `PUT` | `/api/settings/appearance` | 读取 / 更新外观主题与字号设置 |
+| `GET` / `PUT` | `/api/settings/appearance` | 读取 / 更新外观主题、字号与会话内容最大宽度（`chatMaxWidth`，默认 `700`，范围 `600~960` px）设置 |
 | `GET` / `PUT` | `/api/settings/quick-assistant` | 读取 / 更新快捷助手配置 |
 | `GET` / `PUT` | `/api/settings/prompt-polish` | 读取 / 更新提示词润色配置 |
 | `GET` / `PUT` | `/api/settings/agent-general` | 读取 / 更新全局 Agent 规则（`AGENTS.md`） |

@@ -4,7 +4,7 @@
 // paint, and owns the font family and the fixed layout tokens — the faces are
 // built into the build (src/fonts), so applying an appearance never reaches for
 // a stylesheet.
-import { themes, type Appearance, type ThemeColors } from './presets'
+import { clampChatMaxWidth, themes, type Appearance, type ThemeColors } from './presets'
 
 // CACHE_KEY is where the last applied appearance is cached so the next page
 // load can paint with it before the server responds.
@@ -51,6 +51,7 @@ export function applyAppearance(appearance: Appearance): void {
   }
 
   root.style.setProperty('--font-size-base', `${appearance.fontSize}px`)
+  root.style.setProperty('--chat-max-width', `${clampChatMaxWidth(appearance.chatMaxWidth)}px`)
 
   // A dark palette wants dark user-agent furniture (scrollbar tracks, form
   // controls, the dialog backdrop's own blending). This is carried on the

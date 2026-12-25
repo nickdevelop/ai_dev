@@ -16,9 +16,20 @@ import {
 import { apiError } from "../../infra/http.ts";
 import type { PureChatService } from "../chat/service.ts";
 
+const CHAT_MAX_WIDTH_DEFAULT = 700;
+const CHAT_MAX_WIDTH_MIN = 600;
+const CHAT_MAX_WIDTH_MAX = 960;
+
+function normalizeChatMaxWidth(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return CHAT_MAX_WIDTH_DEFAULT;
+  return Math.min(CHAT_MAX_WIDTH_MAX, Math.max(CHAT_MAX_WIDTH_MIN, Math.round(num)));
+}
+
 const DEFAULT_APPEARANCE = {
   theme: "light",
   fontSize: 14,
+  chatMaxWidth: CHAT_MAX_WIDTH_DEFAULT,
   plantumlMode: "local",
   plantumlServerUrl: "https://www.plantuml.com/plantuml",
 };
@@ -65,13 +76,22 @@ export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hon
 
   // Appearance
   app.get("/appearance", (c) => {
-    return c.json(getAppConfig(appDb, "settings.appearance", DEFAULT_APPEARANCE));
+    const stored = getAppConfig(appDb, "settings.appearance", DEFAULT_APPEARANCE);
+    return c.json({
+      ...DEFAULT_APPEARANCE,
+      ...stored,
+      chatMaxWidth: normalizeChatMaxWidth(stored?.chatMaxWidth),
+    });
   });
 
   app.put("/appearance", async (c) => {
     const body = await c.req.json<any>().catch(() => null);
     if (!body) return apiError(c, 400, "invalid_request");
-    const next = { ...DEFAULT_APPEARANCE, ...body };
+    const next = {
+      ...DEFAULT_APPEARANCE,
+      ...body,
+      chatMaxWidth: normalizeChatMaxWidth(body.chatMaxWidth),
+    };
     setAppConfig(appDb, "settings.appearance", next);
     return c.json(next);
   });

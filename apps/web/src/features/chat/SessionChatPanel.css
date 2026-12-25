@@ -33,7 +33,39 @@
   flex-direction: column;
   gap: 0.5rem;
   min-height: 0;
-  padding: calc(var(--space-unit) * 2);
+  padding: calc(var(--space-unit) * 2) 0;
+}
+
+.session-header-wrap {
+  padding-inline: calc(var(--space-unit) * 2);
+}
+
+.chat-measure {
+  width: 100%;
+  max-width: var(--chat-max-width, 700px);
+  margin-inline: auto;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-inline: calc(var(--space-unit) * 2);
+}
+
+.session-notes-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.conversation-inner {
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+}
+
+.session-composer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .conversation-area {

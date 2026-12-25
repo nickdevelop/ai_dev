@@ -284,8 +284,9 @@ function onViewSession(sessionId: string) {
     <!-- Message Stream Body -->
     <main
       ref="messagesContainer"
-      class="collab-stream-body flex-1 min-h-0 overflow-y-auto p-4 md:p-6 space-y-4"
+      class="collab-stream-body flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-4 md:py-6"
     >
+      <div class="collab-inner px-4 md:px-6 space-y-4">
       <el-alert
         v-if="flowError"
         type="error"
@@ -345,10 +346,12 @@ function onViewSession(sessionId: string) {
           @open-session="onViewSession"
         />
       </template>
+      </div>
     </main>
 
     <!-- Bottom Intervention & Input Bar -->
-    <footer class="collab-footer p-3 bg-[var(--color-surface)] border-t border-[var(--color-border)] shrink-0 space-y-2">
+    <footer class="collab-footer py-3 bg-[var(--color-surface)] border-t border-[var(--color-border)] shrink-0">
+      <div class="collab-footer-inner px-3 space-y-2">
       <div
         v-if="isWaitingUser"
         class="text-xs px-3 py-1.5 rounded bg-warning-soft border border-warning text-warning flex items-center justify-between gap-2"
@@ -377,6 +380,7 @@ function onViewSession(sessionId: string) {
           发送
         </el-button>
       </form>
+      </div>
     </footer>
   </div>
 </template>
@@ -384,5 +388,21 @@ function onViewSession(sessionId: string) {
 <style scoped>
 .collab-stream-body {
   scroll-behavior: smooth;
+}
+
+.collab-inner,
+.collab-footer-inner {
+  width: 100%;
+  max-width: var(--chat-max-width, 700px);
+  margin-inline: auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.collab-inner {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
 }
 </style>

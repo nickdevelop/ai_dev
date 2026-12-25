@@ -716,6 +716,7 @@ onBeforeUnmount(() => {
           data-test="chat-scroll"
           @scroll.passive="onScroll"
         >
+          <div class="conversation-inner">
           <p v-if="chats.loadError" class="chat-banner-error" role="alert">
             {{ chats.loadError }}
           </p>
@@ -765,6 +766,7 @@ onBeforeUnmount(() => {
             <el-button size="small" data-test="chat-reconnect-btn" @click="reconnect">
               重新连接事件流
             </el-button>
+          </div>
           </div>
         </div>
 

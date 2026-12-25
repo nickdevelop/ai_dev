@@ -4,11 +4,22 @@
 // make it selectable. The type of face is not a preset: the UI bundles Google
 // Sans Code and Noto Sans SC (src/fonts) and always uses them.
 
+export const CHAT_MAX_WIDTH_DEFAULT = 700
+export const CHAT_MAX_WIDTH_MIN = 600
+export const CHAT_MAX_WIDTH_MAX = 960
+
+export function clampChatMaxWidth(value: unknown): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return CHAT_MAX_WIDTH_DEFAULT
+  return Math.min(CHAT_MAX_WIDTH_MAX, Math.max(CHAT_MAX_WIDTH_MIN, Math.round(num)))
+}
+
 // Appearance is the shared visual configuration. It mirrors the server's
 // settings.Appearance DTO; api/settings.ts re-exports it.
 export interface Appearance {
   theme: string
   fontSize: number
+  chatMaxWidth?: number
   plantumlMode?: 'local' | 'online'
   plantumlServerUrl?: string
 }

@@ -2,7 +2,7 @@
 // settings.Appearance and docs/api/openapi.yaml; the preset metadata lives in
 // theme/presets.ts so the client and the theme application share one type.
 import { get, mutate } from './client'
-import type { Appearance } from '../theme/presets'
+import { CHAT_MAX_WIDTH_DEFAULT, type Appearance } from '../theme/presets'
 
 export type { Appearance }
 
@@ -10,6 +10,7 @@ export type { Appearance }
 export const defaultAppearance: Appearance = {
   theme: 'light',
   fontSize: 14,
+  chatMaxWidth: CHAT_MAX_WIDTH_DEFAULT,
   plantumlMode: 'local',
   plantumlServerUrl: 'https://www.plantuml.com/plantuml',
 }

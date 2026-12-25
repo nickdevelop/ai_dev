@@ -1116,28 +1116,35 @@ async function removeSession() {
         />
 
         <div v-else class="message-column">
-          <SessionHeader
-            :session="activeSession"
-            @delete="confirmingDelete = true"
-          />
+          <div class="session-header-wrap">
+            <SessionHeader
+              :session="activeSession"
+              @delete="confirmingDelete = true"
+            />
+          </div>
 
-          <p v-if="preparing" class="history-note" data-test="preparing" role="status" aria-live="polite">
-            正在准备 agent…
-          </p>
+          <div
+            v-if="preparing || historyTruncated || historyError || unavailable"
+            class="chat-measure session-notes-inner"
+          >
+            <p v-if="preparing" class="history-note" data-test="preparing" role="status" aria-live="polite">
+              正在准备 agent…
+            </p>
 
-          <p v-if="historyTruncated" class="history-note" data-test="history-truncated">
-            仅显示最近的历史记录。
-          </p>
+            <p v-if="historyTruncated" class="history-note" data-test="history-truncated">
+              仅显示最近的历史记录。
+            </p>
 
-          <p v-if="historyError" class="history-error" role="alert" data-test="history-error">
-            {{ historyError }}
-            <button type="button" class="retry" data-test="history-retry" @click="retryOpen">重试</button>
-          </p>
+            <p v-if="historyError" class="history-error" role="alert" data-test="history-error">
+              {{ historyError }}
+              <button type="button" class="retry" data-test="history-retry" @click="retryOpen">重试</button>
+            </p>
 
-          <p v-if="unavailable" class="instance-note" role="alert" data-test="session-unavailable">
-            {{ unavailableMessage }}
-            <button type="button" class="retry" data-test="session-retry" @click="retryOpen">重试</button>
-          </p>
+            <p v-if="unavailable" class="instance-note" role="alert" data-test="session-unavailable">
+              {{ unavailableMessage }}
+              <button type="button" class="retry" data-test="session-retry" @click="retryOpen">重试</button>
+            </p>
+          </div>
 
           <div class="conversation-area">
             <div
@@ -1146,39 +1153,41 @@ async function removeSession() {
               ref="logScroll"
               @scroll.passive="onLogScroll"
             >
-              <button
-                v-if="historyHasMore"
-                type="button"
-                class="load-older"
-                data-test="load-older-history"
-                :disabled="historyOlderLoading"
-                @click="loadOlderHistory"
-              >
-                {{ historyOlderLoading ? '正在加载更早的消息…' : '加载更早的消息' }}
-              </button>
-              <p v-if="historyOlderError" class="history-error" data-test="history-older-error" role="alert">
-                {{ historyOlderError }}
-              </p>
+              <div class="chat-measure conversation-inner">
+                <button
+                  v-if="historyHasMore"
+                  type="button"
+                  class="load-older"
+                  data-test="load-older-history"
+                  :disabled="historyOlderLoading"
+                  @click="loadOlderHistory"
+                >
+                  {{ historyOlderLoading ? '正在加载更早的消息…' : '加载更早的消息' }}
+                </button>
+                <p v-if="historyOlderError" class="history-error" data-test="history-older-error" role="alert">
+                  {{ historyOlderError }}
+                </p>
 
-              <MessageView
-                :messages="activeMessages"
-                :capabilities="activeSession.capabilities"
-                :stream-status="streamStatus"
-                :running="isRunning"
-                :turn-progress="activeTurnProgress"
-                display="all"
-                @open-file="onOpenFileFromMarkdown"
-              />
+                <MessageView
+                  :messages="activeMessages"
+                  :capabilities="activeSession.capabilities"
+                  :stream-status="streamStatus"
+                  :running="isRunning"
+                  :turn-progress="activeTurnProgress"
+                  display="all"
+                  @open-file="onOpenFileFromMarkdown"
+                />
 
-              <button
-                v-if="streamStatus === 'error' || streamStatus === 'reconnecting'"
-                type="button"
-                class="reconnect"
-                data-test="stream-reconnect"
-                @click="reconnect"
-              >
-                重新连接事件流
-              </button>
+                <button
+                  v-if="streamStatus === 'error' || streamStatus === 'reconnecting'"
+                  type="button"
+                  class="reconnect"
+                  data-test="stream-reconnect"
+                  @click="reconnect"
+                >
+                  重新连接事件流
+                </button>
+              </div>
             </div>
 
             <button
@@ -1192,6 +1201,7 @@ async function removeSession() {
             </button>
           </div>
 
+          <div class="chat-measure session-composer-inner">
           <CapabilityControls
             :capabilities="activeSession.capabilities"
             :pending-tool-call="pendingToolCall"
@@ -1325,6 +1335,7 @@ async function removeSession() {
               </template>
             </ChatComposerFrame>
           </form>
+          </div>
         </div>
       </div>
 

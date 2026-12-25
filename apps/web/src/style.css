@@ -81,6 +81,7 @@
      all share this left alignment line, so the header never shifts between pages
      (iron law 1 / 2 in docs/architecture/frontend-ui-system.md §1.3). */
   --page-pad-x: 24px;
+  --chat-max-width: 700px;
 }
 
 /* The shell owns the viewport: the document itself must never scroll, so each
