@@ -113,8 +113,11 @@ export function createMcpGatewayRoutes(mcp: McpService): Hono {
         .getEnabledTools(
           sessionScope
             ? {
-                allowedTags: sessionScope.mcpTags,
-                requireExplicitTags: true,
+                allowedTags: mcp.resolveEffectiveTags(
+                  sessionScope.mcpTags,
+                  sessionScope.isEmployeeChild,
+                ),
+                requireExplicitTags: sessionScope.isEmployeeChild,
                 excludeEmployeeTools: sessionScope.isEmployeeChild,
               }
             : { excludeEmployeeTools: true },

@@ -91,8 +91,34 @@ const workspaceDock = useWorkspaceDockStore()
 const router = useRouter()
 const route = useRoute()
 
-// MCP tags for the new session: intentionally starts empty and never persisted.
-const selectedMcpTags = ref<string[]>([])
+// MCP tag for the new session: single select, defaults to built-in `global` ("默认").
+const selectedMcpTag = ref<string>('global')
+
+const mcpTagOptions = computed(() => {
+  if (mcpStore.tagItems.length > 0) return mcpStore.tagItems
+  return [
+    {
+      code: 'global',
+      name: '默认',
+      color: '',
+      kind: 'system' as const,
+      usageCount: 0,
+      createdAt: '',
+      updatedAt: '',
+    },
+  ]
+})
+
+function mcpTagDotStyle(code: string) {
+  const item = mcpTagOptions.value.find((t) => t.code === code)
+  if (code === 'global' && !item?.color) {
+    return { backgroundColor: 'var(--color-accent)' }
+  }
+  if (item?.color) {
+    return { backgroundColor: item.color }
+  }
+  return { backgroundColor: 'var(--color-text-muted)' }
+}
 
 const resolveRouteProjectId = (): number | null => {
   if (props.projectId !== undefined && props.projectId !== null) {
@@ -905,7 +931,7 @@ function resetComposer() {
   attachedFlowPrompt.value = null
   attachedSessions.value = []
   attachedKnowledgeDocs.value = []
-  selectedMcpTags.value = []
+  selectedMcpTag.value = 'global'
   selectedBackend.value = defaultSelectableBackend()
   selectedModel.value = ''
   modelOk.value = false
@@ -1038,7 +1064,7 @@ async function createSession() {
       ...(withModel ? { model: wireModel } : {}),
       ...(withModel && effectiveThinking ? { thinkingLevel: effectiveThinking } : {}),
       ...(attachedImages.value.length > 0 ? { images: attachedImages.value } : {}),
-      ...(selectedMcpTags.value.length > 0 ? { mcpTags: [...selectedMcpTags.value] } : {}),
+      ...(selectedMcpTag.value ? { mcpTags: [selectedMcpTag.value] } : {}),
       ...(draftToPromote ? { draftId: draftToPromote } : {}),
     },
     // A failed first message re-opens the composer with the user's own text
@@ -1287,27 +1313,37 @@ async function createSession() {
 
           <div class="context-picker-right">
             <div
-              v-if="sessionMode === 'agent' && mcpStore.tags.length > 0"
+              v-if="sessionMode === 'agent' && mcpTagOptions.length > 0"
               class="mcp-tags-picker-wrap"
               data-test="mcp-tags-picker"
             >
               <el-select
-                v-model="selectedMcpTags"
-                multiple
-                collapse-tags
-                collapse-tags-tooltip
-                clearable
+                v-model="selectedMcpTag"
                 size="small"
-                placeholder="MCP 标签（默认空）"
+                placeholder="默认"
                 aria-label="选择本次会话注入的 MCP 工具标签"
-                style="min-width: 150px; max-width: 240px"
+                style="min-width: 112px; max-width: 180px"
               >
+                <template #prefix>
+                  <span
+                    class="inline-block w-2 h-2 rounded-full"
+                    :style="mcpTagDotStyle(selectedMcpTag || 'global')"
+                  />
+                </template>
                 <el-option
-                  v-for="tag in mcpStore.tags"
-                  :key="tag"
-                  :label="tag"
-                  :value="tag"
-                />
+                  v-for="tag in mcpTagOptions"
+                  :key="tag.code"
+                  :label="tag.name"
+                  :value="tag.code"
+                >
+                  <span class="inline-flex items-center gap-1.5">
+                    <span
+                      class="inline-block w-2 h-2 rounded-full"
+                      :style="mcpTagDotStyle(tag.code)"
+                    />
+                    <span>{{ tag.name }}</span>
+                  </span>
+                </el-option>
               </el-select>
             </div>
 

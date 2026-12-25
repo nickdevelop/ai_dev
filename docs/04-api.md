@@ -203,8 +203,12 @@
 | `POST` | `/api/mcp/servers/:id/reconnect` | 重连指定 MCP 服务器 |
 | `PUT` | `/api/mcp/builtin/:slug` | 开启或关闭指定内置 MCP 能力服务（`{ enabled: boolean }`） |
 | `PUT` | `/api/mcp/server-tools/:slug` | 更新指定 MCP 服务下各工具的启停、别名、描述与多标签（`tags?: string[]`） |
-| `GET` | `/api/mcp/tags` | 获取所有 MCP 工具中去重后的可用标签列表（`{ tags: string[] }`） |
-| `GET` / `POST` | `/api/mcp/employee-tools` | 列出 / 新建 AI 员工定制 MCP 工具映射（默认为空，按需暴露） |
+| `GET` | `/api/mcp/tags` | 获取所有可见 MCP 标签（`{ tags: string[], items: McpTagDto[] }`，含内置 `global`「默认」） |
+| `POST` | `/api/mcp/tags` | 新增自定义标签（Body: `{ code?, name, color? }`；未填 `code` 时自动生成） |
+| `PUT` | `/api/mcp/tags/:code` | 更新标签显示名称与颜色（`code` 不可修改） |
+| `DELETE` | `/api/mcp/tags/:code` | 删除自定义标签（若有工具引用返回 `409 tag_in_use`，带 `?force=1` 级联移除） |
+| `GET` / `PUT` | `/api/mcp/roles/:roleId/tools` | 读取 / 保存指定 AI 员工授权的 MCP 工具（通过隐藏标签 `emp_role_<roleId>` 绑定） |
+| `GET` / `POST` | `/api/mcp/employee-tools` | 列出 / 新建 AI 员工定制 MCP 工具映射（默认为空，默认超时 900s / 15 分钟） |
 | `PUT` / `DELETE` | `/api/mcp/employee-tools/:id` | 更新 / 删除指定 AI 员工定制 MCP 工具映射 |
 
 ### 9.2 组织提示词库（`/api/prompts`）

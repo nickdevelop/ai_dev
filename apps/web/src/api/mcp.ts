@@ -190,8 +190,60 @@ export function updateMcpToolConfig(slug: string, input: McpToolConfigInput): Pr
   return mutate<McpServer>('PUT', `/mcp/server-tools/${encodeURIComponent(slug)}`, input)
 }
 
-export function fetchMcpTags(): Promise<{ tags: string[] }> {
-  return get<{ tags: string[] }>('/mcp/tags')
+export interface McpTagItem {
+  code: string
+  name: string
+  color: string
+  kind: 'system' | 'custom' | 'employee'
+  roleId?: number
+  usageCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface McpTagInput {
+  code?: string
+  name: string
+  color?: string
+}
+
+export interface McpToolRef {
+  serverSlug: string
+  rawName: string
+}
+
+export function fetchMcpTags(): Promise<{ tags: string[]; items?: McpTagItem[] }> {
+  return get<{ tags: string[]; items?: McpTagItem[] }>('/mcp/tags')
+}
+
+export function createMcpTag(input: McpTagInput): Promise<McpTagItem> {
+  return mutate<McpTagItem>('POST', '/mcp/tags', input)
+}
+
+export function updateMcpTag(code: string, input: Omit<McpTagInput, 'code'>): Promise<McpTagItem> {
+  return mutate<McpTagItem>('PUT', `/mcp/tags/${encodeURIComponent(code)}`, input)
+}
+
+export function deleteMcpTag(
+  code: string,
+  force = false,
+): Promise<{ ok: boolean; usageCount: number }> {
+  const qs = force ? '?force=1' : ''
+  return mutate<{ ok: boolean; usageCount: number }>(
+    'DELETE',
+    `/mcp/tags/${encodeURIComponent(code)}${qs}`,
+  )
+}
+
+export function fetchRoleMcpTools(roleId: number): Promise<{ tools: McpToolRef[] }> {
+  return get<{ tools: McpToolRef[] }>(`/mcp/roles/${roleId}/tools`)
+}
+
+export function updateRoleMcpTools(
+  roleId: number,
+  tools: McpToolRef[],
+): Promise<{ tools: McpToolRef[] }> {
+  return mutate<{ tools: McpToolRef[] }>('PUT', `/mcp/roles/${roleId}/tools`, { tools })
 }
 
 export function listEmployeeMcpTools(): Promise<{ tools: EmployeeMcpTool[] }> {

@@ -6,6 +6,8 @@ import type { AgentRole, CreateRolePayload, UpdateRolePayload } from '../../../a
 import { useRolesStore } from '../../../stores/roles'
 import { usePromptsStore } from '../../../stores/prompts'
 import { useAgentsStore } from '../../../stores/agents'
+import { useMcpStore } from '../../../stores/mcp'
+import { fetchRoleMcpTools, updateRoleMcpTools, type McpToolRef } from '../../../api/mcp'
 import { listAgentBackendModels, type ModelInfo } from '../../../api/agents'
 import BackendIcon from '../../../shared/components/BackendIcon.vue'
 import EntityFormDialog from '../../../shared/components/EntityFormDialog.vue'
@@ -25,6 +27,27 @@ const emit = defineEmits<{
 const rolesStore = useRolesStore()
 const promptsStore = usePromptsStore()
 const agentsStore = useAgentsStore()
+const mcpStore = useMcpStore()
+
+const selectedToolKeys = ref<string[]>([])
+const loadingRoleTools = ref(false)
+
+const selectableMcpToolGroups = computed(() => {
+  return mcpStore.servers
+    .filter((s) => s.slug !== 'employees' && s.tools && s.tools.length > 0)
+    .map((s) => ({
+      slug: s.slug,
+      name: s.name,
+      enabled: s.enabled,
+      tools: s.tools.map((t) => ({
+        key: `${s.slug}::${t.rawName}`,
+        serverSlug: s.slug,
+        rawName: t.rawName,
+        label: t.name || t.rawName,
+        description: t.description || '',
+      })),
+    }))
+})
 
 const defaultColors = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#06b6d4']
 
@@ -134,6 +157,7 @@ onMounted(async () => {
   await Promise.all([
     promptsStore.prompts.length === 0 ? promptsStore.loadPrompts() : Promise.resolve(),
     agentsStore.backends.length === 0 ? agentsStore.loadBackends() : Promise.resolve(),
+    mcpStore.servers.length === 0 ? mcpStore.loadOverview() : Promise.resolve(),
   ])
   initForm()
 })
@@ -175,8 +199,20 @@ function initForm() {
       form.customPrompt = props.employee.systemPrompt || ''
     }
     void loadAgentModels(form.backend)
+    loadingRoleTools.value = true
+    void fetchRoleMcpTools(props.employee.id)
+      .then((res) => {
+        selectedToolKeys.value = (res.tools || []).map((t) => `${t.serverSlug}::${t.rawName}`)
+      })
+      .catch(() => {
+        selectedToolKeys.value = []
+      })
+      .finally(() => {
+        loadingRoleTools.value = false
+      })
     return
   }
+  selectedToolKeys.value = []
   form.name = ''
   form.description = ''
   form.backend = defaultBackendId.value
@@ -220,6 +256,17 @@ async function handleSubmit() {
         return
       }
       resultId = created.id
+    }
+    const toolRefs: McpToolRef[] = selectedToolKeys.value
+      .map((k) => {
+        const [serverSlug, rawName] = k.split('::')
+        return serverSlug && rawName ? { serverSlug, rawName } : null
+      })
+      .filter((x): x is McpToolRef => Boolean(x))
+    try {
+      await updateRoleMcpTools(resultId, toolRefs)
+    } catch {
+      ElMessage.warning('员工已保存，但 MCP 工具授权同步失败')
     }
     ElMessage.success(isEdit.value ? `已保存「${form.name.trim()}」` : `已创建 AI 员工「${form.name.trim()}」`)
     emit('saved', resultId)
@@ -370,6 +417,42 @@ async function handleSubmit() {
           />
         </el-form-item>
       </section>
+
+      <section class="entity-form-section">
+        <header class="entity-section-head">
+          <h3 class="entity-section-title">授权 MCP 工具</h3>
+        </header>
+        <p class="text-xs text-[var(--color-text-muted)] mb-2">
+          子员工会话仅会下发此处勾选的 MCP 工具（通过不可见隐藏标签授权；自动屏蔽 AI 员工自身工具以防套娃）。
+        </p>
+        <div v-if="loadingRoleTools" class="text-xs text-[var(--color-text-muted)] py-2">
+          正在加载已授权工具…
+        </div>
+        <div v-else-if="selectableMcpToolGroups.length === 0" class="text-xs text-[var(--color-text-muted)] py-2">
+          暂无可授权的非员工 MCP 工具
+        </div>
+        <div v-else class="employee-mcp-groups">
+          <div
+            v-for="group in selectableMcpToolGroups"
+            :key="group.slug"
+            class="employee-mcp-group"
+          >
+            <div class="employee-mcp-group-title">
+              <span>{{ group.name }}</span>
+              <span class="font-mono text-[var(--color-text-muted)]">({{ group.slug }})</span>
+            </div>
+            <el-checkbox-group v-model="selectedToolKeys" class="employee-mcp-checks">
+              <el-checkbox
+                v-for="t in group.tools"
+                :key="t.key"
+                :value="t.key"
+              >
+                <span class="font-mono text-xs">{{ t.label }}</span>
+              </el-checkbox>
+            </el-checkbox-group>
+          </div>
+        </div>
+      </section>
     </el-form>
   </EntityFormDialog>
 </template>
@@ -379,5 +462,33 @@ async function handleSubmit() {
   width: 14px;
   height: 14px;
   flex: none;
+}
+
+.employee-mcp-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.employee-mcp-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-size-xs);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin-bottom: 4px;
+}
+
+.employee-mcp-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
 </style>

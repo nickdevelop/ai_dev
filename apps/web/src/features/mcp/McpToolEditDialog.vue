@@ -27,9 +27,14 @@ const form = reactive({
 })
 
 const tagOptions = computed(() => {
-  const set = new Set<string>(mcpStore.tags)
-  for (const t of form.tags) set.add(t)
-  return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const map = new Map<string, { code: string; name: string }>()
+  for (const item of mcpStore.tagItems) {
+    map.set(item.code, { code: item.code, name: item.name })
+  }
+  for (const code of form.tags) {
+    if (!map.has(code)) map.set(code, { code, name: code === 'global' ? '默认' : code })
+  }
+  return [...map.values()]
 })
 
 onMounted(() => {
@@ -144,18 +149,21 @@ async function handleSave() {
           />
         </el-form-item>
 
-        <el-form-item label="工具标签（多选，支持直接输入新建）">
+        <el-form-item label="工具标签（多选）">
           <el-select
             v-model="form.tags"
             multiple
             filterable
-            allow-create
-            default-first-option
-            placeholder="例如：编码类、办公类"
+            placeholder="请选择已创建的标签（可在顶部「标签管理」中维护）"
             style="width: 100%"
             data-test="select-mcp-tool-tags"
           >
-            <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
+            <el-option
+              v-for="tag in tagOptions"
+              :key="tag.code"
+              :label="tag.name"
+              :value="tag.code"
+            />
           </el-select>
         </el-form-item>
       </section>

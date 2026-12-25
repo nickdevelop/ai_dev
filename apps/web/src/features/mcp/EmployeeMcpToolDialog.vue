@@ -27,14 +27,19 @@ const form = reactive({
   roleId: undefined as number | undefined,
   description: '',
   tags: [] as string[],
-  timeoutSeconds: 300,
+  timeoutMinutes: 15,
   enabled: true,
 })
 
 const tagOptions = computed(() => {
-  const set = new Set<string>(mcpStore.tags)
-  for (const t of form.tags) set.add(t)
-  return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const map = new Map<string, { code: string; name: string }>()
+  for (const item of mcpStore.tagItems) {
+    map.set(item.code, { code: item.code, name: item.name })
+  }
+  for (const code of form.tags) {
+    if (!map.has(code)) map.set(code, { code, name: code === 'global' ? '默认' : code })
+  }
+  return [...map.values()]
 })
 
 onMounted(() => {
@@ -55,14 +60,14 @@ watch(
       form.roleId = t.roleId
       form.description = t.customDescription || t.rawDescription || ''
       form.tags = Array.isArray(t.tags) ? [...t.tags] : []
-      form.timeoutSeconds = t.timeoutSeconds ?? 300
+      form.timeoutMinutes = Math.max(1, Math.min(30, Math.round((t.timeoutSeconds ?? 900) / 60)))
       form.enabled = t.enabled !== false
     } else {
       form.toolName = ''
       form.roleId = undefined
       form.description = ''
       form.tags = []
-      form.timeoutSeconds = 300
+      form.timeoutMinutes = 15
       form.enabled = true
     }
   },
@@ -93,7 +98,7 @@ async function handleSave() {
       roleId: form.roleId,
       description: form.description.trim(),
       tags: form.tags.map((t) => t.trim()).filter(Boolean),
-      timeoutSeconds: form.timeoutSeconds,
+      timeoutSeconds: Math.max(1, Math.min(30, Math.round(form.timeoutMinutes || 15))) * 60,
       enabled: form.enabled,
     }
     if (isEditing.value && props.tool?.employeeToolId) {
@@ -177,32 +182,35 @@ async function handleSave() {
         <div class="entity-section-head">
           <div>
             <h3 class="entity-section-title">标签与执行限制</h3>
-            <p class="entity-section-desc">创建新会话时按标签动态注入对应工具；默认不勾选任何标签。</p>
+            <p class="entity-section-desc">可在顶部「标签管理」中维护自定义标签；选择后仅对匹配标签的会话生效。</p>
           </div>
         </div>
 
-        <el-form-item label="工具标签（多选，支持直接输入新建）">
+        <el-form-item label="工具标签（多选）">
           <el-select
             v-model="form.tags"
             multiple
             filterable
-            allow-create
-            default-first-option
-            placeholder="例如：编码类、只读"
+            placeholder="请选择已创建的标签"
             style="width: 100%"
             data-test="select-employee-tool-tags"
           >
-            <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
+            <el-option
+              v-for="tag in tagOptions"
+              :key="tag.code"
+              :label="tag.name"
+              :value="tag.code"
+            />
           </el-select>
         </el-form-item>
 
         <div class="emp-tool-inline-row">
-          <el-form-item label="单次超时（秒）" style="flex: 1">
+          <el-form-item label="单次超时（分钟）" style="flex: 1">
             <el-input-number
-              v-model="form.timeoutSeconds"
-              :min="15"
-              :max="1800"
-              :step="30"
+              v-model="form.timeoutMinutes"
+              :min="1"
+              :max="30"
+              :step="1"
               style="width: 100%"
             />
           </el-form-item>

@@ -18,6 +18,7 @@ import McpServerDialog from './McpServerDialog.vue'
 import McpToolList from './McpToolList.vue'
 import McpToolEditDialog from './McpToolEditDialog.vue'
 import McpToolSchemaDialog from './McpToolSchemaDialog.vue'
+import McpTagManagerDialog from './McpTagManagerDialog.vue'
 import { useMcpStore } from '../../stores/mcp'
 import type { McpServer, McpToolSummary } from '../../api/mcp'
 
@@ -93,6 +94,7 @@ const SECTION_META: Record<McpSection, { title: string; desc: string }> = {
 const gatewayEnabled = ref(true)
 const autoSyncAgents = ref(true)
 const showDialog = ref(false)
+const showTagManager = ref(false)
 const editingServer = ref<McpServer | null>(null)
 const testingId = ref(0)
 const serversTableRef = ref<any>(null)
@@ -442,6 +444,44 @@ async function handleToggleBuiltinServer(server: McpServer, nextVal: boolean) {
   }
 }
 
+const tagItemMap = computed(() => {
+  const m = new Map<string, { code: string; name: string; color: string }>()
+  for (const item of mcpStore.tagItems) {
+    m.set(item.code, { code: item.code, name: item.name, color: item.color })
+  }
+  return m
+})
+
+const availableTagOptions = computed(() => mcpStore.tagItems)
+
+function tagDotStyle(code: string) {
+  const info = tagItemMap.value.get(code)
+  if (code === 'global' && !info?.color) {
+    return { backgroundColor: 'var(--color-accent)' }
+  }
+  if (info?.color) {
+    return { backgroundColor: info.color }
+  }
+  return { backgroundColor: 'var(--color-text-muted)' }
+}
+
+function tagDisplayName(code: string): string {
+  const info = tagItemMap.value.get(code)
+  if (info) return info.name
+  return code === 'global' ? '默认' : code
+}
+
+async function handleToolTagsChange(row: AggregatedToolRow, nextTags: string[]) {
+  try {
+    await mcpStore.updateToolConfig(row.server.slug, {
+      rawName: row.rawName,
+      tags: nextTags,
+    })
+  } catch (err: any) {
+    ElMessage.error(err?.message || mcpStore.error || '更新标签失败')
+  }
+}
+
 async function handleToggleTool(row: AggregatedToolRow, nextVal: boolean) {
   try {
     await mcpStore.updateToolConfig(row.server.slug, {
@@ -528,6 +568,9 @@ function statusDotClass(status: string): string {
         </p>
       </div>
       <div class="page-header-actions">
+        <el-button data-test="btn-manage-mcp-tags" @click="showTagManager = true">
+          标签管理
+        </el-button>
         <el-button :icon="Refresh" :loading="mcpStore.loading" @click="mcpStore.loadOverview()">
           刷新状态
         </el-button>
@@ -913,12 +956,51 @@ function statusDotClass(status: string): string {
               </template>
             </el-table-column>
 
-            <el-table-column label="所属服务" width="180" show-overflow-tooltip>
+            <el-table-column label="所属服务" width="160" show-overflow-tooltip>
               <template #default="{ row }">
                 <div class="srv-name-cell">
                   <span class="srv-name">{{ row.serverName }}</span>
                   <span class="srv-slug font-mono">{{ row.server.slug }}</span>
                 </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="标签" min-width="210">
+              <template #default="{ row }">
+                <el-select
+                  :model-value="row.tags || []"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
+                  size="small"
+                  placeholder="选择标签"
+                  class="tool-tag-select"
+                  :disabled="mcpStore.updatingToolKey === `${row.server.slug}:${row.rawName}`"
+                  :data-test="`all-tools-inline-tags-${row.server.slug}-${row.rawName}`"
+                  @update:model-value="(val: string[]) => handleToolTagsChange(row as AggregatedToolRow, val)"
+                >
+                  <el-option
+                    v-for="tag in availableTagOptions"
+                    :key="tag.code"
+                    :label="tag.name"
+                    :value="tag.code"
+                  >
+                    <span class="tool-tag-option">
+                      <span class="tool-tag-dot" :style="tagDotStyle(tag.code)" />
+                      <span>{{ tag.name }}</span>
+                    </span>
+                  </el-option>
+                  <template #tag>
+                    <span
+                      v-for="code in (row.tags || [])"
+                      :key="code"
+                      class="tool-tag-chip"
+                    >
+                      <span class="tool-tag-dot" :style="tagDotStyle(code)" />
+                      <span>{{ tagDisplayName(code) }}</span>
+                    </span>
+                  </template>
+                </el-select>
               </template>
             </el-table-column>
 
@@ -1329,6 +1411,8 @@ function statusDotClass(status: string): string {
       :server-name="inspectingToolCtx?.serverName || ''"
       :tool="inspectingToolCtx?.tool || null"
     />
+
+    <McpTagManagerDialog v-model="showTagManager" />
   </div>
 </template>
 

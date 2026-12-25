@@ -226,6 +226,16 @@ export const mcpToolConfigs = sqliteTable(
   (t) => [primaryKey({ columns: [t.serverSlug, t.rawName] })],
 );
 
+export const mcpTags = sqliteTable("mcp_tags", {
+  code: text("code").primaryKey(),
+  name: text("name").notNull(),
+  color: text("color").notNull().default(""),
+  kind: text("kind").notNull().default("custom"), // system | custom | employee
+  roleId: integer("role_id"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const employeeMcpTools = sqliteTable("employee_mcp_tools", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   toolName: text("tool_name").notNull().unique(),
@@ -235,7 +245,7 @@ export const employeeMcpTools = sqliteTable("employee_mcp_tools", {
   description: text("description").notNull().default(""),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   tagsJson: text("tags_json").notNull().default("[]"),
-  timeoutSeconds: integer("timeout_seconds").notNull().default(300),
+  timeoutSeconds: integer("timeout_seconds").notNull().default(900),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

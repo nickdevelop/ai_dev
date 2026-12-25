@@ -15,6 +15,9 @@ import {
   updateBuiltinMcpEnabled,
   updateMcpToolConfig,
   fetchMcpTags,
+  createMcpTag,
+  updateMcpTag,
+  deleteMcpTag,
   listEmployeeMcpTools,
   createEmployeeMcpTool,
   updateEmployeeMcpTool,
@@ -25,6 +28,8 @@ import {
   type McpToolConfigInput,
   type McpAgentSyncItem,
   type McpTestResult,
+  type McpTagItem,
+  type McpTagInput,
   type EmployeeMcpTool,
   type EmployeeMcpToolInput,
 } from '../api/mcp'
@@ -33,12 +38,14 @@ export const useMcpStore = defineStore('mcp', {
   state: () => ({
     overview: null as McpOverview | null,
     tags: [] as string[],
+    tagItems: [] as McpTagItem[],
     employeeTools: [] as EmployeeMcpTool[],
     revealedToken: '',
     loading: false,
     savingGateway: false,
     syncingBackend: '',
     savingServer: false,
+    savingTag: false,
     savingEmployeeTool: false,
     reconnectingId: 0,
     updatingBuiltinSlug: '',
@@ -76,8 +83,71 @@ export const useMcpStore = defineStore('mcp', {
       try {
         const res = await fetchMcpTags()
         this.tags = Array.isArray(res.tags) ? res.tags : []
+        this.tagItems = Array.isArray(res.items)
+          ? res.items
+          : this.tags.map((code) => ({
+              code,
+              name: code === 'global' ? '默认' : code,
+              color: '',
+              kind: code === 'global' ? ('system' as const) : ('custom' as const),
+              usageCount: 0,
+              createdAt: '',
+              updatedAt: '',
+            }))
       } catch (err) {
         if (err instanceof UnauthorizedError) return
+      }
+    },
+
+    async createTag(input: McpTagInput): Promise<McpTagItem> {
+      this.savingTag = true
+      try {
+        const created = await createMcpTag(input)
+        await this.loadTags()
+        this.error = ''
+        return created
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
+      } finally {
+        this.savingTag = false
+      }
+    },
+
+    async updateTag(code: string, input: Omit<McpTagInput, 'code'>): Promise<McpTagItem> {
+      this.savingTag = true
+      try {
+        const updated = await updateMcpTag(code, input)
+        await this.loadTags()
+        this.error = ''
+        return updated
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
+      } finally {
+        this.savingTag = false
+      }
+    },
+
+    async removeTag(code: string, force = false): Promise<{ ok: boolean; usageCount: number }> {
+      this.savingTag = true
+      try {
+        const res = await deleteMcpTag(code, force)
+        await this.loadTags()
+        await this.loadOverview()
+        this.error = ''
+        return res
+      } catch (err) {
+        if (!(err instanceof UnauthorizedError)) {
+          this.error = describeApiError(err)
+        }
+        throw err
+      } finally {
+        this.savingTag = false
       }
     },
 

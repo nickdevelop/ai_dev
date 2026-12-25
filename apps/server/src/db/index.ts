@@ -240,6 +240,16 @@ CREATE TABLE IF NOT EXISTS mcp_tool_configs (
   PRIMARY KEY (server_slug, raw_name)
 );
 
+CREATE TABLE IF NOT EXISTS mcp_tags (
+  code TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'custom',
+  role_id INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS employee_mcp_tools (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tool_name TEXT NOT NULL UNIQUE,
@@ -247,7 +257,7 @@ CREATE TABLE IF NOT EXISTS employee_mcp_tools (
   description TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1,
   tags_json TEXT NOT NULL DEFAULT '[]',
-  timeout_seconds INTEGER NOT NULL DEFAULT 300,
+  timeout_seconds INTEGER NOT NULL DEFAULT 900,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -564,6 +574,72 @@ const DB_MIGRATIONS: DbMigration[] = [
           updated_at TEXT NOT NULL
         );
       `);
+    },
+  },
+  {
+    version: 5,
+    name: "mcp_tags_table_and_seed",
+    up: (raw) => {
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS mcp_tags (
+          code TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT 'custom',
+          role_id INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      const now = new Date().toISOString();
+      raw
+        .prepare(
+          `INSERT OR IGNORE INTO mcp_tags (code, name, color, kind, role_id, created_at, updated_at)
+           VALUES ('global', '默认', '', 'system', NULL, ?, ?)`,
+        )
+        .run(now, now);
+
+      const roles = raw
+        .prepare("SELECT id, name FROM agent_roles")
+        .all() as Array<{ id: number; name: string }>;
+      const insertEmpTag = raw.prepare(
+        `INSERT OR IGNORE INTO mcp_tags (code, name, color, kind, role_id, created_at, updated_at)
+         VALUES (?, ?, '', 'employee', ?, ?, ?)`,
+      );
+      for (const role of roles) {
+        insertEmpTag.run(`emp_role_${role.id}`, role.name || `AI员工#${role.id}`, role.id, now, now);
+      }
+
+      // Migrate existing string tags from mcp_tool_configs and employee_mcp_tools into mcp_tags
+      const seen = new Set<string>(["global"]);
+      const insertCustomTag = raw.prepare(
+        `INSERT OR IGNORE INTO mcp_tags (code, name, color, kind, role_id, created_at, updated_at)
+         VALUES (?, ?, '', 'custom', NULL, ?, ?)`,
+      );
+      const collectFromTable = (table: string) => {
+        const rows = raw
+          .prepare(`SELECT tags_json FROM ${table}`)
+          .all() as Array<{ tags_json: string }>;
+        for (const r of rows) {
+          if (!r.tags_json) continue;
+          try {
+            const arr = JSON.parse(r.tags_json);
+            if (!Array.isArray(arr)) continue;
+            for (const item of arr) {
+              if (typeof item !== "string") continue;
+              const tag = item.trim();
+              if (!tag || seen.has(tag) || tag.startsWith("emp_role_")) continue;
+              seen.add(tag);
+              insertCustomTag.run(tag, tag, now, now);
+            }
+          } catch {
+            // ignore malformed json
+          }
+        }
+      };
+      collectFromTable("mcp_tool_configs");
+      collectFromTable("employee_mcp_tools");
     },
   },
 ];

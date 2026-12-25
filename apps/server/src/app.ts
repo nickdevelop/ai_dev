@@ -93,6 +93,10 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   const knowledge = new KnowledgeService(appDb, projects, options.dataDir, "builtin");
   const memory = new MemoryService(appDb, models, projects, options.fetcher);
   const roles = new RoleService(appDb);
+  roles.setMcpHooks({
+    ensureEmployeeTag: (roleId, roleName) => mcp.ensureEmployeeTag(roleId, roleName),
+    removeEmployeeTag: (roleId) => mcp.removeEmployeeTag(roleId),
+  });
 
   // Register platform built-in MCP providers (knowledge + memory) into unified MCP gateway
   mcp.registerPlatformProvider(knowledge.buildMcpProvider());

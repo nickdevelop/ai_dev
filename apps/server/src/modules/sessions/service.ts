@@ -332,9 +332,10 @@ export class CodingSessionService {
     );
     emitChildUpdate("running");
 
-    const timeoutMs = Math.max(15, Math.min(1800, Number(tool.timeoutSeconds) || 300)) * 1000;
+    const timeoutMs = Math.max(60, Math.min(1800, Number(tool.timeoutSeconds) || 900)) * 1000;
     const res = await this.waitForTurn(ctx.projectId, childSessionId, {
       timeoutMs,
+      stopOnTimeout: true,
       autoResolveInteractions: true,
       autoFormAnswer: "当前为 AI 员工子会话自动化执行，请自主推断最佳方案并在最终总结中说明。",
     });
@@ -804,6 +805,7 @@ export class CodingSessionService {
     sessionId: string,
     opts?: {
       timeoutMs?: number;
+      stopOnTimeout?: boolean;
       autoResolveInteractions?: boolean;
       autoFormAnswer?: string;
       onChunk?: (chunk: string) => void;
@@ -917,6 +919,13 @@ export class CodingSessionService {
       });
 
       timer = setTimeout(() => {
+        if (opts?.stopOnTimeout) {
+          try {
+            this.stopSession(projectId, sessionId, true);
+          } catch {
+            // ignore stop errors on timeout
+          }
+        }
         finish("failed", `wait_turn_timeout_${timeoutMs}ms`);
       }, timeoutMs);
 
@@ -1111,7 +1120,11 @@ export class CodingSessionService {
   ): Promise<void> {
     let outcome: "completed" | "cancelled" | "failed" = "completed";
     const isEmployeeChild = sessionRow.sessionKind === "employee_child";
-    const sessionMcpTags = isEmployeeChild ? [] : parseMcpTagsJson(sessionRow.mcpTagsJson);
+    const sessionMcpTags = isEmployeeChild
+      ? sessionRow.roleId > 0
+        ? [`emp_role_${sessionRow.roleId}`]
+        : []
+      : parseMcpTagsJson(sessionRow.mcpTagsJson);
     const mcpContext: McpCallContext = {
       sessionId: sessionRow.id,
       projectId: sessionRow.projectId,

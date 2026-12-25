@@ -254,8 +254,11 @@ export class PiEngine {
     if (!this.options.mcp) return [];
     const filterOpts = req.mcpContext
       ? {
-          allowedTags: req.mcpContext.mcpTags ?? [],
-          requireExplicitTags: true,
+          allowedTags: this.options.mcp.resolveEffectiveTags(
+            req.mcpContext.mcpTags,
+            Boolean(req.mcpContext.isEmployeeChild),
+          ),
+          requireExplicitTags: Boolean(req.mcpContext.isEmployeeChild),
           excludeEmployeeTools: Boolean(req.mcpContext.isEmployeeChild),
         }
       : req.enabledMcpServers && req.enabledMcpServers.length > 0

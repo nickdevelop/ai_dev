@@ -26,8 +26,19 @@ export interface RoleInput {
   color?: string;
 }
 
+export interface RoleMcpHooks {
+  ensureEmployeeTag: (roleId: number, roleName: string) => string;
+  removeEmployeeTag: (roleId: number) => void;
+}
+
 export class RoleService {
+  private mcpHooks?: RoleMcpHooks;
+
   constructor(private readonly appDb: AppDb) {}
+
+  setMcpHooks(hooks: RoleMcpHooks): void {
+    this.mcpHooks = hooks;
+  }
 
   private toDto(row: typeof agentRoles.$inferSelect): AgentRoleDto {
     return {
@@ -88,6 +99,7 @@ export class RoleService {
       })
       .returning()
       .get();
+    this.mcpHooks?.ensureEmployeeTag(inserted.id, inserted.name);
     return this.toDto(inserted);
   }
 
@@ -119,11 +131,16 @@ export class RoleService {
       .where(eq(agentRoles.id, id))
       .returning()
       .get();
+    this.mcpHooks?.ensureEmployeeTag(updated.id, updated.name);
     return this.toDto(updated);
   }
 
   deleteRole(id: number): boolean {
     const res = this.appDb.db.delete(agentRoles).where(eq(agentRoles.id, id)).returning().all();
-    return res.length > 0;
+    if (res.length > 0) {
+      this.mcpHooks?.removeEmployeeTag(id);
+      return true;
+    }
+    return false;
   }
 }

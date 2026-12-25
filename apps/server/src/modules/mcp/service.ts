@@ -6,6 +6,7 @@ import {
   employeeMcpTools,
   getAppConfig,
   mcpServers,
+  mcpTags,
   mcpToolConfigs,
   setAppConfig,
   type AppDb,
@@ -13,9 +14,50 @@ import {
 import { maskSecret, type SecretCipher } from "../../infra/crypto.ts";
 
 export const EMPLOYEE_MCP_SERVER_SLUG = "employees";
+export const GLOBAL_MCP_TAG_CODE = "global";
+export const EMPLOYEE_TAG_PREFIX = "emp_role_";
 const TOOL_NAME_REGEX = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const TAG_CODE_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
+const DEFAULT_EMPLOYEE_TIMEOUT_SECONDS = 900; // 15 minutes
+const MIN_EMPLOYEE_TIMEOUT_SECONDS = 60; // 1 minute
+const MAX_EMPLOYEE_TIMEOUT_SECONDS = 1800; // 30 minutes
 const EMPLOYEE_TOOL_GUIDANCE_SUFFIX =
   "\n\n[委派与追问规则] 仅当新问题强依赖上一轮子会话上下文时才传入 child_session_id 进行追问；若任务相对独立或与前文无关，请留空以新建子会话。";
+
+export function getEmployeeHiddenTagCode(roleId: number): string {
+  return `${EMPLOYEE_TAG_PREFIX}${roleId}`;
+}
+
+export function isHiddenEmployeeTag(code: string): boolean {
+  return code.startsWith(EMPLOYEE_TAG_PREFIX);
+}
+
+export interface McpTagDto {
+  code: string;
+  name: string;
+  color: string;
+  kind: "system" | "custom" | "employee";
+  roleId?: number;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateMcpTagInput {
+  code?: string;
+  name: string;
+  color?: string;
+}
+
+export interface UpdateMcpTagInput {
+  name?: string;
+  color?: string;
+}
+
+export interface McpToolRef {
+  serverSlug: string;
+  rawName: string;
+}
 
 export interface McpToolSummary {
   name: string;
@@ -94,12 +136,18 @@ function normalizeTags(raw: unknown): string[] {
   const out: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string") continue;
-    const tag = item.trim().slice(0, 32);
+    const tag = item.trim().slice(0, 48);
     if (!tag || seen.has(tag)) continue;
     seen.add(tag);
     out.push(tag);
   }
   return out;
+}
+
+function clampEmployeeTimeoutSeconds(raw: unknown, fallback = DEFAULT_EMPLOYEE_TIMEOUT_SECONDS): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(MAX_EMPLOYEE_TIMEOUT_SECONDS, Math.max(MIN_EMPLOYEE_TIMEOUT_SECONDS, Math.round(n)));
 }
 
 function parseTagsJson(raw?: string | null): string[] {
@@ -109,6 +157,25 @@ function parseTagsJson(raw?: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+function stripHiddenTags(tags: string[]): string[] {
+  return tags.filter((t) => !isHiddenEmployeeTag(t));
+}
+
+function keepHiddenTags(tags: string[]): string[] {
+  return tags.filter((t) => isHiddenEmployeeTag(t));
+}
+
+function generateTagCode(name: string): string {
+  const ascii = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 24);
+  const suffix = randomBytes(3).toString("hex");
+  return ascii ? `${ascii}_${suffix}` : `tag_${suffix}`;
 }
 
 export const EMPLOYEE_TOOL_INPUT_SCHEMA: Record<string, unknown> = {
@@ -228,7 +295,133 @@ export class McpService {
   constructor(
     private appDb: AppDb,
     private cipher: SecretCipher,
-  ) {}
+  ) {
+    this.ensureGlobalTag();
+  }
+
+  private ensureGlobalTag(): void {
+    const existing = this.appDb.db
+      .select()
+      .from(mcpTags)
+      .where(eq(mcpTags.code, GLOBAL_MCP_TAG_CODE))
+      .get();
+    if (!existing) {
+      const now = new Date().toISOString();
+      this.appDb.db
+        .insert(mcpTags)
+        .values({
+          code: GLOBAL_MCP_TAG_CODE,
+          name: "默认",
+          color: "",
+          kind: "system",
+          roleId: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+  }
+
+  ensureEmployeeTag(roleId: number, roleName: string): string {
+    const code = getEmployeeHiddenTagCode(roleId);
+    const now = new Date().toISOString();
+    const existing = this.appDb.db.select().from(mcpTags).where(eq(mcpTags.code, code)).get();
+    if (!existing) {
+      this.appDb.db
+        .insert(mcpTags)
+        .values({
+          code,
+          name: roleName || `AI员工#${roleId}`,
+          color: "",
+          kind: "employee",
+          roleId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    } else if (roleName && existing.name !== roleName) {
+      this.appDb.db
+        .update(mcpTags)
+        .set({ name: roleName, updatedAt: now })
+        .where(eq(mcpTags.code, code))
+        .run();
+    }
+    return code;
+  }
+
+  removeEmployeeTag(roleId: number): void {
+    const code = getEmployeeHiddenTagCode(roleId);
+    this.removeTagCodeFromAllTools(code);
+    this.appDb.db.delete(mcpTags).where(eq(mcpTags.code, code)).run();
+  }
+
+  private removeTagCodeFromAllTools(code: string): void {
+    const cfgRows = this.appDb.db.select().from(mcpToolConfigs).all();
+    for (const row of cfgRows) {
+      const tags = parseTagsJson(row.tagsJson);
+      if (!tags.includes(code)) continue;
+      const next = tags.filter((t) => t !== code);
+      this.appDb.db
+        .update(mcpToolConfigs)
+        .set({ tagsJson: JSON.stringify(next) })
+        .where(
+          and(
+            eq(mcpToolConfigs.serverSlug, row.serverSlug),
+            eq(mcpToolConfigs.rawName, row.rawName),
+          ),
+        )
+        .run();
+    }
+    const empRows = this.appDb.db.select().from(employeeMcpTools).all();
+    for (const row of empRows) {
+      const tags = parseTagsJson(row.tagsJson);
+      if (!tags.includes(code)) continue;
+      const next = tags.filter((t) => t !== code);
+      this.appDb.db
+        .update(employeeMcpTools)
+        .set({ tagsJson: JSON.stringify(next), updatedAt: new Date().toISOString() })
+        .where(eq(employeeMcpTools.id, row.id))
+        .run();
+    }
+  }
+
+  private computeTagUsage(): Map<string, string[]> {
+    const usage = new Map<string, string[]>();
+    const add = (tag: string, ref: string) => {
+      let arr = usage.get(tag);
+      if (!arr) {
+        arr = [];
+        usage.set(tag, arr);
+      }
+      arr.push(ref);
+    };
+    const cfgRows = this.appDb.db.select().from(mcpToolConfigs).all();
+    for (const row of cfgRows) {
+      for (const tag of parseTagsJson(row.tagsJson)) {
+        add(tag, `${row.serverSlug}/${row.rawName}`);
+      }
+    }
+    const empRows = this.appDb.db.select().from(employeeMcpTools).all();
+    for (const row of empRows) {
+      for (const tag of parseTagsJson(row.tagsJson)) {
+        add(tag, `${EMPLOYEE_MCP_SERVER_SLUG}/${row.toolName}`);
+      }
+    }
+    return usage;
+  }
+
+  resolveEffectiveTags(tags?: string[], isEmployeeChild?: boolean): string[] {
+    const normalized = normalizeTags(tags);
+    if (isEmployeeChild) {
+      // Option A: AI employee child sessions strictly receive only their own hidden tag tools
+      return normalized.filter((t) => isHiddenEmployeeTag(t));
+    }
+    // Normal sessions: always include `global` alongside any selected visible tag
+    const visible = normalized.filter((t) => !isHiddenEmployeeTag(t));
+    const set = new Set<string>([GLOBAL_MCP_TAG_CODE, ...visible]);
+    return [...set];
+  }
 
   private deriveScopedKey(gatewayToken: string): Buffer {
     return createHmac("sha256", gatewayToken).update("dev-platform-mcp-session-scope-v1").digest();
@@ -429,7 +622,7 @@ export class McpService {
           description: cfg?.customDescription || t.description,
           rawDescription: t.description,
           customDescription: cfg?.customDescription || undefined,
-          tags: parseTagsJson(cfg?.tagsJson),
+          tags: stripHiddenTags(parseTagsJson(cfg?.tagsJson)),
           inputSchema: t.inputSchema,
           readOnly: false,
           enabled: serverEnabled ? (cfg ? cfg.enabled : true) : false,
@@ -463,7 +656,7 @@ export class McpService {
       description: `${et.description || `委派任务给 AI 员工「${et.roleName}」`}${EMPLOYEE_TOOL_GUIDANCE_SUFFIX}`,
       rawDescription: et.description || `委派任务给 AI 员工「${et.roleName}」`,
       customDescription: et.description || undefined,
-      tags: et.tags,
+      tags: stripHiddenTags(et.tags),
       inputSchema: EMPLOYEE_TOOL_INPUT_SCHEMA,
       readOnly: false,
       enabled: empEnabled ? et.enabled : false,
@@ -511,21 +704,177 @@ export class McpService {
     return this.listServers().find((s) => s.slug === slug) ?? null;
   }
 
+  listTags(includeHidden = false): McpTagDto[] {
+    this.ensureGlobalTag();
+    const rows = this.appDb.db.select().from(mcpTags).all();
+    const usage = this.computeTagUsage();
+    const filtered = includeHidden ? rows : rows.filter((r) => r.kind !== "employee");
+    filtered.sort((a, b) => {
+      if (a.code === GLOBAL_MCP_TAG_CODE) return -1;
+      if (b.code === GLOBAL_MCP_TAG_CODE) return 1;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+    return filtered.map((r) => ({
+      code: r.code,
+      name: r.name,
+      color: r.color,
+      kind: (r.kind as McpTagDto["kind"]) || "custom",
+      ...(r.roleId ? { roleId: r.roleId } : {}),
+      usageCount: usage.get(r.code)?.length ?? 0,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    }));
+  }
+
   getAllTags(): string[] {
-    const tagSet = new Set<string>();
-    const cfgRows = this.appDb.db.select().from(mcpToolConfigs).all();
-    for (const row of cfgRows) {
-      for (const tag of parseTagsJson(row.tagsJson)) {
-        tagSet.add(tag);
+    return this.listTags(false).map((t) => t.code);
+  }
+
+  createTag(input: CreateMcpTagInput): McpTagDto {
+    this.ensureGlobalTag();
+    const name = String(input.name ?? "").trim().slice(0, 32);
+    if (!name) {
+      throw new Error("标签名称不能为空");
+    }
+    let code = String(input.code ?? "").trim();
+    if (!code) {
+      code = generateTagCode(name);
+    }
+    if (code === GLOBAL_MCP_TAG_CODE || isHiddenEmployeeTag(code)) {
+      throw new Error("该标签编码为系统保留");
+    }
+    if (!TAG_CODE_REGEX.test(code)) {
+      throw new Error("标签编码须以字母或数字开头，仅支持字母、数字、_ 与 -（最多 48 位）");
+    }
+    const dup = this.appDb.db.select().from(mcpTags).where(eq(mcpTags.code, code)).get();
+    if (dup) {
+      throw new Error("already_exists");
+    }
+    const now = new Date().toISOString();
+    this.appDb.db
+      .insert(mcpTags)
+      .values({
+        code,
+        name,
+        color: String(input.color ?? "").trim().slice(0, 32),
+        kind: "custom",
+        roleId: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    return this.listTags(true).find((t) => t.code === code)!;
+  }
+
+  updateTag(code: string, input: UpdateMcpTagInput): McpTagDto | null {
+    this.ensureGlobalTag();
+    const existing = this.appDb.db.select().from(mcpTags).where(eq(mcpTags.code, code)).get();
+    if (!existing) return null;
+    if (existing.kind === "employee") {
+      throw new Error("cannot_edit_employee_tag");
+    }
+    const name = input.name !== undefined ? String(input.name).trim().slice(0, 32) : existing.name;
+    if (!name) {
+      throw new Error("标签名称不能为空");
+    }
+    const color =
+      input.color !== undefined ? String(input.color).trim().slice(0, 32) : existing.color;
+    this.appDb.db
+      .update(mcpTags)
+      .set({ name, color, updatedAt: new Date().toISOString() })
+      .where(eq(mcpTags.code, code))
+      .run();
+    return this.listTags(true).find((t) => t.code === code) ?? null;
+  }
+
+  deleteTag(
+    code: string,
+    force = false,
+  ): { deleted: boolean; usageCount: number; tools: string[] } | null {
+    this.ensureGlobalTag();
+    const existing = this.appDb.db.select().from(mcpTags).where(eq(mcpTags.code, code)).get();
+    if (!existing) return null;
+    if (existing.kind === "system" || code === GLOBAL_MCP_TAG_CODE) {
+      throw new Error("cannot_delete_system");
+    }
+    if (existing.kind === "employee" || isHiddenEmployeeTag(code)) {
+      throw new Error("cannot_delete_employee");
+    }
+    const usage = this.computeTagUsage();
+    const tools = usage.get(code) ?? [];
+    if (tools.length > 0 && !force) {
+      return { deleted: false, usageCount: tools.length, tools };
+    }
+    this.removeTagCodeFromAllTools(code);
+    this.appDb.db.delete(mcpTags).where(eq(mcpTags.code, code)).run();
+    return { deleted: true, usageCount: tools.length, tools };
+  }
+
+  getRoleMcpTools(roleId: number): McpToolRef[] {
+    const hiddenCode = getEmployeeHiddenTagCode(roleId);
+    const rows = this.appDb.db.select().from(mcpToolConfigs).all();
+    const out: McpToolRef[] = [];
+    for (const row of rows) {
+      if (row.serverSlug === EMPLOYEE_MCP_SERVER_SLUG) continue;
+      const tags = parseTagsJson(row.tagsJson);
+      if (tags.includes(hiddenCode)) {
+        out.push({ serverSlug: row.serverSlug, rawName: row.rawName });
       }
     }
-    const empRows = this.appDb.db.select().from(employeeMcpTools).all();
-    for (const row of empRows) {
-      for (const tag of parseTagsJson(row.tagsJson)) {
-        tagSet.add(tag);
-      }
+    return out;
+  }
+
+  setRoleMcpTools(roleId: number, refs: McpToolRef[]): McpToolRef[] {
+    const role = this.appDb.db.select().from(agentRoles).where(eq(agentRoles.id, roleId)).get();
+    if (!role) throw new Error("role_not_found");
+    const hiddenCode = this.ensureEmployeeTag(roleId, role.name);
+    const desired = new Set<string>();
+    for (const ref of refs) {
+      if (!ref?.serverSlug || !ref?.rawName) continue;
+      if (ref.serverSlug === EMPLOYEE_MCP_SERVER_SLUG) continue;
+      desired.add(`${ref.serverSlug}\0${ref.rawName}`);
     }
-    return [...tagSet].sort((a, b) => a.localeCompare(b, "zh-CN"));
+
+    const existingRows = this.appDb.db.select().from(mcpToolConfigs).all();
+    const existingKeys = new Set<string>();
+    for (const row of existingRows) {
+      const key = `${row.serverSlug}\0${row.rawName}`;
+      existingKeys.add(key);
+      const tags = parseTagsJson(row.tagsJson);
+      const has = tags.includes(hiddenCode);
+      const shouldHave = desired.has(key);
+      if (has === shouldHave) continue;
+      const next = shouldHave ? [...tags, hiddenCode] : tags.filter((t) => t !== hiddenCode);
+      this.appDb.db
+        .update(mcpToolConfigs)
+        .set({ tagsJson: JSON.stringify(normalizeTags(next)) })
+        .where(
+          and(
+            eq(mcpToolConfigs.serverSlug, row.serverSlug),
+            eq(mcpToolConfigs.rawName, row.rawName),
+          ),
+        )
+        .run();
+    }
+
+    for (const key of desired) {
+      if (existingKeys.has(key)) continue;
+      const [serverSlug, rawName] = key.split("\0");
+      if (!serverSlug || !rawName) continue;
+      this.appDb.db
+        .insert(mcpToolConfigs)
+        .values({
+          serverSlug,
+          rawName,
+          enabled: true,
+          alias: "",
+          customDescription: "",
+          tagsJson: JSON.stringify([hiddenCode]),
+        })
+        .run();
+    }
+
+    return this.getRoleMcpTools(roleId);
   }
 
   listEmployeeTools(): EmployeeMcpToolDto[] {
@@ -581,10 +930,7 @@ export class McpService {
       throw new Error("already_exists");
     }
     const now = new Date().toISOString();
-    const timeoutRaw = Number(input.timeoutSeconds ?? 300);
-    const timeoutSeconds = Number.isFinite(timeoutRaw)
-      ? Math.min(1800, Math.max(15, Math.round(timeoutRaw)))
-      : 300;
+    const timeoutSeconds = clampEmployeeTimeoutSeconds(input.timeoutSeconds);
     const inserted = this.appDb.db
       .insert(employeeMcpTools)
       .values({
@@ -592,7 +938,7 @@ export class McpService {
         roleId,
         description: (input.description ?? "").trim(),
         enabled: input.enabled ?? true,
-        tagsJson: JSON.stringify(normalizeTags(input.tags)),
+        tagsJson: JSON.stringify(stripHiddenTags(normalizeTags(input.tags))),
         timeoutSeconds,
         createdAt: now,
         updatedAt: now,
@@ -634,10 +980,10 @@ export class McpService {
       throw new Error("role_not_found");
     }
 
-    const timeoutRaw = input.timeoutSeconds !== undefined ? Number(input.timeoutSeconds) : existing.timeoutSeconds;
-    const timeoutSeconds = Number.isFinite(timeoutRaw)
-      ? Math.min(1800, Math.max(15, Math.round(timeoutRaw)))
-      : existing.timeoutSeconds;
+    const timeoutSeconds =
+      input.timeoutSeconds !== undefined
+        ? clampEmployeeTimeoutSeconds(input.timeoutSeconds, existing.timeoutSeconds)
+        : existing.timeoutSeconds;
 
     this.appDb.db
       .update(employeeMcpTools)
@@ -646,7 +992,10 @@ export class McpService {
         roleId,
         description: input.description !== undefined ? input.description.trim() : existing.description,
         enabled: input.enabled !== undefined ? Boolean(input.enabled) : existing.enabled,
-        tagsJson: input.tags !== undefined ? JSON.stringify(normalizeTags(input.tags)) : existing.tagsJson,
+        tagsJson:
+          input.tags !== undefined
+            ? JSON.stringify(stripHiddenTags(normalizeTags(input.tags)))
+            : existing.tagsJson,
         timeoutSeconds,
         updatedAt: new Date().toISOString(),
       })
@@ -682,6 +1031,12 @@ export class McpService {
       opts?.allowedTags && opts.allowedTags.length > 0
         ? new Set(normalizeTags(opts.allowedTags))
         : null;
+    // Read raw tags directly from DB so hidden employee tags are matched accurately
+    const cfgRows = this.appDb.db.select().from(mcpToolConfigs).all();
+    const rawCfgTagsMap = new Map<string, string[]>();
+    for (const row of cfgRows) {
+      rawCfgTagsMap.set(`${row.serverSlug}\0${row.rawName}`, parseTagsJson(row.tagsJson));
+    }
     const servers = this.listServers();
     const out: EnabledMcpTool[] = [];
     for (const srv of servers) {
@@ -690,15 +1045,18 @@ export class McpService {
       if (allowedServers && !allowedServers.has(srv.slug)) continue;
       for (const tool of srv.tools) {
         if (!tool.enabled) continue;
-        const tags = tool.tags ?? [];
-        if (allowedTagSet && !tags.some((tag) => allowedTagSet.has(tag))) continue;
+        const matchTags =
+          srv.slug === EMPLOYEE_MCP_SERVER_SLUG
+            ? tool.tags ?? []
+            : rawCfgTagsMap.get(`${srv.slug}\0${tool.rawName}`) ?? tool.tags ?? [];
+        if (allowedTagSet && !matchTags.some((tag) => allowedTagSet.has(tag))) continue;
         out.push({
           serverSlug: srv.slug,
           kind: srv.kind === "builtin" ? "builtin" : "external",
           rawName: tool.rawName,
           exposedName: tool.name || tool.rawName,
           description: tool.description || "",
-          tags,
+          tags: stripHiddenTags(matchTags),
           inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {
             type: "object",
             properties: {},
@@ -717,8 +1075,8 @@ export class McpService {
     const hasSessionContext = Boolean(context?.sessionId && context?.projectId);
     const filterOpts = hasSessionContext
       ? {
-          allowedTags: context?.mcpTags ?? [],
-          requireExplicitTags: true,
+          allowedTags: this.resolveEffectiveTags(context?.mcpTags, Boolean(context?.isEmployeeChild)),
+          requireExplicitTags: Boolean(context?.isEmployeeChild),
           excludeEmployeeTools: Boolean(context?.isEmployeeChild),
         }
       : {
@@ -806,17 +1164,17 @@ export class McpService {
     const cleanBase = baseUrl.replace(/\/+$/, "");
 
     if (scope) {
-      const normalizedTags = normalizeTags(scope.mcpTags);
-      if (normalizedTags.length === 0) return [];
+      const effectiveTags = this.resolveEffectiveTags(scope.mcpTags, Boolean(scope.isEmployeeChild));
+      if (effectiveTags.length === 0) return [];
       const tools = this.getEnabledTools({
-        allowedTags: normalizedTags,
-        requireExplicitTags: true,
+        allowedTags: effectiveTags,
+        requireExplicitTags: Boolean(scope.isEmployeeChild),
         excludeEmployeeTools: Boolean(scope.isEmployeeChild),
       });
       if (tools.length === 0) return [];
       const scopedToken = this.createScopedToken({
         ...scope,
-        mcpTags: normalizedTags,
+        mcpTags: effectiveTags,
       });
       return [
         {
@@ -1046,6 +1404,11 @@ export class McpService {
       .get();
 
     if (existing) {
+      const existingTags = parseTagsJson(existing.tagsJson);
+      const nextTags =
+        input.tags !== undefined
+          ? normalizeTags([...stripHiddenTags(input.tags), ...keepHiddenTags(existingTags)])
+          : existingTags;
       this.appDb.db
         .update(mcpToolConfigs)
         .set({
@@ -1053,7 +1416,7 @@ export class McpService {
           alias: input.alias !== undefined ? input.alias : existing.alias,
           customDescription:
             input.description !== undefined ? input.description : existing.customDescription,
-          tagsJson: input.tags !== undefined ? JSON.stringify(normalizeTags(input.tags)) : existing.tagsJson,
+          tagsJson: JSON.stringify(nextTags),
         })
         .where(and(eq(mcpToolConfigs.serverSlug, slug), eq(mcpToolConfigs.rawName, input.rawName)))
         .run();
@@ -1066,7 +1429,7 @@ export class McpService {
           enabled: input.enabled ?? true,
           alias: input.alias ?? "",
           customDescription: input.description ?? "",
-          tagsJson: JSON.stringify(normalizeTags(input.tags)),
+          tagsJson: JSON.stringify(stripHiddenTags(normalizeTags(input.tags))),
         })
         .run();
     }
@@ -1124,7 +1487,7 @@ export class McpService {
         description: ov?.customDescription || t.description || "",
         rawDescription: t.description || "",
         customDescription: ov?.customDescription || undefined,
-        tags: parseTagsJson(ov?.tagsJson),
+        tags: stripHiddenTags(parseTagsJson(ov?.tagsJson)),
         inputSchema: t.inputSchema,
         readOnly: Boolean(t.readOnly),
         enabled: r.enabled ? (ov ? ov.enabled : true) : false,

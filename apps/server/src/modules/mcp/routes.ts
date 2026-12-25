@@ -102,7 +102,98 @@ export function createMcpRoutes(mcp: McpService): Hono {
   });
 
   app.get("/tags", (c) => {
-    return c.json({ tags: mcp.getAllTags() });
+    const items = mcp.listTags(false);
+    return c.json({ tags: items.map((t) => t.code), items });
+  });
+
+  app.post("/tags", async (c) => {
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body?.name) return apiError(c, 400, "invalid_request", "标签名称不能为空");
+    try {
+      const created = mcp.createTag({
+        code: body.code,
+        name: body.name,
+        color: body.color,
+      });
+      return c.json(created, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "already_exists") return apiError(c, 409, "already_exists", "标签编码已存在");
+      return apiError(c, 400, "invalid_request", msg);
+    }
+  });
+
+  app.put("/tags/:code", async (c) => {
+    const code = c.req.param("code");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body) return apiError(c, 400, "invalid_request");
+    try {
+      const updated = mcp.updateTag(code, {
+        name: body.name,
+        color: body.color,
+      });
+      if (!updated) return apiError(c, 404, "not_found", "标签不存在");
+      return c.json(updated);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "cannot_edit_employee_tag") {
+        return apiError(c, 403, "forbidden", "AI 员工隐藏标签不可手动修改");
+      }
+      return apiError(c, 400, "invalid_request", msg);
+    }
+  });
+
+  app.delete("/tags/:code", (c) => {
+    const code = c.req.param("code");
+    const force = c.req.query("force") === "1" || c.req.query("force") === "true";
+    try {
+      const res = mcp.deleteTag(code, force);
+      if (!res) return apiError(c, 404, "not_found", "标签不存在");
+      if (!res.deleted) {
+        return c.json(
+          {
+            error: "tag_in_use",
+            message: `该标签正在被 ${res.usageCount} 个工具使用，确认后将级联移除`,
+            usageCount: res.usageCount,
+            tools: res.tools,
+          },
+          409,
+        );
+      }
+      return c.json({ ok: true, usageCount: res.usageCount });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "cannot_delete_system") {
+        return apiError(c, 403, "forbidden", "内置全局标签不可删除");
+      }
+      if (msg === "cannot_delete_employee") {
+        return apiError(c, 403, "forbidden", "AI 员工隐藏标签不可手动删除");
+      }
+      return apiError(c, 400, "invalid_request", msg);
+    }
+  });
+
+  app.get("/roles/:roleId/tools", (c) => {
+    const roleId = Number(c.req.param("roleId"));
+    if (!Number.isInteger(roleId) || roleId <= 0) return apiError(c, 400, "invalid_id");
+    return c.json({ tools: mcp.getRoleMcpTools(roleId) });
+  });
+
+  app.put("/roles/:roleId/tools", async (c) => {
+    const roleId = Number(c.req.param("roleId"));
+    if (!Number.isInteger(roleId) || roleId <= 0) return apiError(c, 400, "invalid_id");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body || !Array.isArray(body.tools)) {
+      return apiError(c, 400, "invalid_request", "tools array is required");
+    }
+    try {
+      const tools = mcp.setRoleMcpTools(roleId, body.tools);
+      return c.json({ tools });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "role_not_found") return apiError(c, 404, "not_found", "AI 员工不存在");
+      return apiError(c, 400, "invalid_request", msg);
+    }
   });
 
   app.get("/employee-tools", (c) => {

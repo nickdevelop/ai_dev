@@ -1557,6 +1557,22 @@ rl.on("line", (line) => {
       expect(roleRes.status).toBe(201);
       const roleId = ((await roleRes.json()) as { id: number }).id;
 
+      // Create independent MCP tags first
+      const createCodingTagRes = await req("/api/mcp/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: "coding", name: "编码类", color: "#3b82f6" }),
+      });
+      expect(createCodingTagRes.status).toBe(201);
+      const createReadonlyTagRes = await req("/api/mcp/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "只读", color: "#10b981" }),
+      });
+      expect(createReadonlyTagRes.status).toBe(201);
+      const readonlyTag = (await createReadonlyTagRes.json()) as { code: string; name: string };
+      expect(readonlyTag.code.length).toBeGreaterThan(0);
+
       const toolCreateRes = await req("/api/mcp/employee-tools", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1565,18 +1581,27 @@ rl.on("line", (line) => {
           roleId,
           description: "跨多文件搜索代码时使用；读单个已知文件时不要使用。",
           tags: ["编码类", "只读"],
-          timeoutSeconds: 60,
+          // omit timeoutSeconds to verify default 900s (15 min)
         }),
       });
       expect(toolCreateRes.status).toBe(201);
-      const createdTool = (await toolCreateRes.json()) as { id: number; toolName: string; tags: string[] };
+      const createdTool = (await toolCreateRes.json()) as {
+        id: number;
+        toolName: string;
+        tags: string[];
+        timeoutSeconds: number;
+      };
       expect(createdTool.toolName).toBe("explore");
       expect(createdTool.tags).toEqual(["编码类", "只读"]);
+      expect(createdTool.timeoutSeconds).toBe(900);
 
       const tagsRes = await req("/api/mcp/tags");
-      const tagsJson = (await tagsRes.json()) as { tags: string[] };
-      expect(tagsJson.tags).toContain("编码类");
-      expect(tagsJson.tags).toContain("只读");
+      const tagsJson = (await tagsRes.json()) as { tags: string[]; items: Array<{ code: string; name: string; kind: string }> };
+      expect(tagsJson.tags).toContain("global");
+      expect(tagsJson.tags).toContain("coding");
+      expect(tagsJson.tags).toContain(readonlyTag.code);
+      // Hidden employee tag must NOT appear in visible /api/mcp/tags
+      expect(tagsJson.tags.some((t) => t.startsWith("emp_role_"))).toBe(false);
 
       // 3. Create parent session with coding tag
       const parentRes = await req(`/api/projects/${projId}/sessions`, {
@@ -1798,7 +1823,7 @@ rl.on("line", (line) => {
       const versionRow = upgraded.sqlite
         .query<{ user_version: number }, []>("PRAGMA user_version;")
         .get();
-      expect(Number(versionRow?.user_version)).toBe(4);
+      expect(Number(versionRow?.user_version)).toBe(5);
 
       const sessionCols = upgraded.sqlite
         .query<{ name: string }, []>("PRAGMA table_info(sessions);")

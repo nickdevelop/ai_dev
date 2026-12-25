@@ -7,12 +7,14 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { useMcpStore } from '../../stores/mcp'
 import McpServerDialog from './McpServerDialog.vue'
+import McpTagManagerDialog from './McpTagManagerDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const mcpStore = useMcpStore()
 
 const showCreateDialog = ref(false)
+const showTagManager = ref(false)
 
 const totalToolsCount = computed(() =>
   mcpStore.servers.reduce((sum, s) => sum + (s.toolCount ?? s.tools?.length ?? 0), 0),
@@ -91,6 +93,9 @@ function handleServerSaved() {
         </p>
       </div>
       <div class="page-header-actions">
+        <el-button data-test="btn-header-manage-mcp-tags" @click="showTagManager = true">
+          标签管理
+        </el-button>
         <el-button :icon="Refresh" :loading="mcpStore.loading" @click="mcpStore.loadOverview()">
           刷新状态
         </el-button>
@@ -135,6 +140,8 @@ function handleServerSaved() {
       @cancel="showCreateDialog = false"
       @saved="handleServerSaved"
     />
+
+    <McpTagManagerDialog v-model="showTagManager" />
   </div>
 </template>
 

@@ -21,6 +21,44 @@ const showSchemaDialog = ref(false)
 
 const isEmployeesServer = computed(() => props.server.slug === 'employees')
 
+const tagItemMap = computed(() => {
+  const m = new Map<string, { code: string; name: string; color: string }>()
+  for (const item of mcpStore.tagItems) {
+    m.set(item.code, { code: item.code, name: item.name, color: item.color })
+  }
+  return m
+})
+
+const availableTagOptions = computed(() => mcpStore.tagItems)
+
+function tagDotStyle(code: string) {
+  const info = tagItemMap.value.get(code)
+  if (code === 'global' && !info?.color) {
+    return { backgroundColor: 'var(--color-accent)' }
+  }
+  if (info?.color) {
+    return { backgroundColor: info.color }
+  }
+  return { backgroundColor: 'var(--color-text-muted)' }
+}
+
+function tagDisplayName(code: string): string {
+  const info = tagItemMap.value.get(code)
+  if (info) return info.name
+  return code === 'global' ? '默认' : code
+}
+
+async function handleTagsChange(tool: McpToolSummary, nextTags: string[]) {
+  try {
+    await mcpStore.updateToolConfig(props.server.slug, {
+      rawName: tool.rawName,
+      tags: nextTags,
+    })
+  } catch (err: any) {
+    ElMessage.error(err?.message || mcpStore.error || '更新标签失败')
+  }
+}
+
 function isToggling(tool: McpToolSummary): boolean {
   return mcpStore.updatingToolKey === `${props.server.slug}:${tool.rawName}`
 }
@@ -142,16 +180,6 @@ async function handleDeleteEmployeeTool(tool: McpToolSummary) {
               <el-tag v-if="row.readOnly" type="info" effect="plain" disable-transitions>
                 只读
               </el-tag>
-              <el-tag
-                v-for="tag in (row.tags || [])"
-                :key="tag"
-                type="info"
-                effect="light"
-                disable-transitions
-                size="small"
-              >
-                {{ tag }}
-              </el-tag>
             </div>
             <span class="tool-raw-sub truncate">
               <template v-if="row.roleName">
@@ -165,6 +193,45 @@ async function handleDeleteEmployeeTool(tool: McpToolSummary) {
               <template v-else>{{ row.description || '—' }}</template>
             </span>
           </div>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="标签" min-width="210">
+        <template #default="{ row }">
+          <el-select
+            :model-value="row.tags || []"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            size="small"
+            placeholder="选择标签"
+            class="tool-tag-select"
+            :disabled="isToggling(row as McpToolSummary)"
+            :data-test="`inline-tags-mcp-tool-${row.rawName}`"
+            @update:model-value="(val: string[]) => handleTagsChange(row as McpToolSummary, val)"
+          >
+            <el-option
+              v-for="tag in availableTagOptions"
+              :key="tag.code"
+              :label="tag.name"
+              :value="tag.code"
+            >
+              <span class="tool-tag-option">
+                <span class="tool-tag-dot" :style="tagDotStyle(tag.code)" />
+                <span>{{ tag.name }}</span>
+              </span>
+            </el-option>
+            <template #tag>
+              <span
+                v-for="code in (row.tags || [])"
+                :key="code"
+                class="tool-tag-chip"
+              >
+                <span class="tool-tag-dot" :style="tagDotStyle(code)" />
+                <span>{{ tagDisplayName(code) }}</span>
+              </span>
+            </template>
+          </el-select>
         </template>
       </el-table-column>
 
@@ -273,5 +340,36 @@ async function handleDeleteEmployeeTool(tool: McpToolSummary) {
 .tool-raw-sub {
   font-size: var(--text-size-11);
   color: var(--color-text-muted);
+}
+
+.tool-tag-select {
+  width: 100%;
+  max-width: 240px;
+}
+
+.tool-tag-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+  margin-right: 4px;
+}
+
+.tool-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 </style>
