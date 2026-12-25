@@ -1126,29 +1126,187 @@ export class McpService {
     if (row.transport !== "http" || !row.url) {
       throw new Error(`External MCP server ${row.slug} requires HTTP transport for gateway proxy`);
     }
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (row.headersEnc) {
-      try {
-        Object.assign(headers, JSON.parse(this.cipher.decrypt(row.headersEnc)));
-      } catch {
-        // ignore
-      }
-    }
-    const res = await fetch(row.url, {
-      method: "POST",
+    const headers = this.decryptKvMap(row.headersEnc, true, "请求头");
+    const timeoutMs = (row.timeoutSeconds || 30) * 1000;
+    const { sessionId } = await this.openHttpMcpSession(row.url, headers, timeoutMs);
+    return await this.sendHttpMcpRequest(
+      row.url,
       headers,
-      body: JSON.stringify({
+      sessionId,
+      {
         jsonrpc: "2.0",
         id: Date.now(),
         method: "tools/call",
         params: { name: target.rawName, arguments: args ?? {} },
-      }),
-      signal: AbortSignal.timeout((row.timeoutSeconds || 30) * 1000),
-    });
-    if (!res.ok) {
-      throw new Error(`External MCP tool call failed: HTTP ${res.status}`);
+      },
+      timeoutMs,
+    );
+  }
+
+  private decryptKvMap(enc: string, strict = false, label = "密钥"): Record<string, string> {
+    if (!enc) return {};
+    try {
+      const parsed = JSON.parse(this.cipher.decrypt(enc));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string") out[k] = v;
+      }
+      return out;
+    } catch {
+      if (strict) {
+        throw new Error(`已保存的${label}解密失败，请重新填写并保存`);
+      }
+      return {};
     }
-    const data = (await res.json()) as { result?: unknown; error?: { message?: string } };
+  }
+
+  private mergeHeaders(
+    base: Record<string, string>,
+    override?: Record<string, string>,
+  ): Record<string, string> {
+    const out: Record<string, string> = { ...base };
+    if (!override) return out;
+    for (const [key, value] of Object.entries(override)) {
+      const lower = key.toLowerCase();
+      for (const existingKey of Object.keys(out)) {
+        if (existingKey.toLowerCase() === lower && existingKey !== key) {
+          delete out[existingKey];
+        }
+      }
+      out[key] = value;
+    }
+    return out;
+  }
+
+  private async parseMcpHttpResponse(
+    res: Response,
+  ): Promise<{ result?: unknown; error?: { code?: number; message?: string } }> {
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    const rawText = await res.text();
+    if (!res.ok) {
+      const detail = rawText.trim().slice(0, 300);
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    if (!rawText.trim()) return {};
+
+    if (contentType.includes("text/event-stream")) {
+      const blocks = rawText.split(/\r?\n\r?\n/);
+      let matched: { result?: unknown; error?: { code?: number; message?: string } } | null = null;
+      for (const block of blocks) {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart());
+        if (dataLines.length === 0) continue;
+        const payloadText = dataLines.join("\n").trim();
+        if (!payloadText || payloadText === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payloadText) as {
+            result?: unknown;
+            error?: { code?: number; message?: string };
+          };
+          if (parsed && typeof parsed === "object" && ("result" in parsed || "error" in parsed)) {
+            matched = parsed;
+          }
+        } catch {
+          // ignore non-JSON SSE chunks
+        }
+      }
+      if (!matched) {
+        throw new Error("MCP SSE 响应中未包含有效的 JSON-RPC 结果");
+      }
+      return matched;
+    }
+
+    try {
+      return JSON.parse(rawText) as {
+        result?: unknown;
+        error?: { code?: number; message?: string };
+      };
+    } catch {
+      throw new Error(`MCP 响应不是有效的 JSON: ${rawText.trim().slice(0, 200)}`);
+    }
+  }
+
+  private async openHttpMcpSession(
+    url: string,
+    headers: Record<string, string>,
+    timeoutMs: number,
+  ): Promise<{ sessionId?: string }> {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.mergeHeaders(
+        {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        headers,
+      ),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "dev-platform", version: "2.0.0" },
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const sessionId = res.headers.get("mcp-session-id") ?? undefined;
+    const initData = await this.parseMcpHttpResponse(res);
+    if (initData.error) {
+      throw new Error(initData.error.message || "MCP initialize failed");
+    }
+
+    // Best-effort initialized notification required by stateful Streamable HTTP servers
+    try {
+      await fetch(url, {
+        method: "POST",
+        headers: this.mergeHeaders(
+          {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+          },
+          headers,
+        ),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+        }),
+        signal: AbortSignal.timeout(Math.min(timeoutMs, 5000)),
+      });
+    } catch {
+      // ignore notification failure on stateless servers
+    }
+
+    return { sessionId };
+  }
+
+  private async sendHttpMcpRequest(
+    url: string,
+    headers: Record<string, string>,
+    sessionId: string | undefined,
+    payload: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<unknown> {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.mergeHeaders(
+        {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+        },
+        headers,
+      ),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = await this.parseMcpHttpResponse(res);
     if (data.error) {
       throw new Error(data.error.message || "External MCP tool call error");
     }
@@ -1247,10 +1405,22 @@ export class McpService {
     if (!existing) return null;
     const now = new Date().toISOString();
     const envEnc = input.env
-      ? this.cipher.encrypt(JSON.stringify(input.env))
+      ? this.cipher.encrypt(
+          JSON.stringify({
+            ...this.decryptKvMap(existing.envEnc, false, "环境变量"),
+            ...input.env,
+          }),
+        )
       : existing.envEnc;
     const headersEnc = input.headers
-      ? this.cipher.encrypt(JSON.stringify(input.headers))
+      ? this.cipher.encrypt(
+          JSON.stringify(
+            this.mergeHeaders(
+              this.decryptKvMap(existing.headersEnc, false, "请求头"),
+              input.headers,
+            ),
+          ),
+        )
       : existing.headersEnc;
 
     const updated = this.appDb.db
@@ -1286,29 +1456,58 @@ export class McpService {
   async testServer(input: McpServerInput): Promise<{ ok: boolean; tools: McpToolSummary[] }> {
     if (input.transport === "http") {
       if (!input.url) throw new Error("HTTP MCP Server URL is required");
-      const res = await fetch(input.url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-          ...(input.headers ?? {}),
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "dev-platform", version: "2.0.0" },
-          },
-        }),
-        signal: AbortSignal.timeout((input.timeoutSeconds ?? 15) * 1000),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      let savedHeaders: Record<string, string> = {};
+      if (input.serverId && Number.isInteger(input.serverId) && input.serverId > 0) {
+        const existing = this.appDb.db
+          .select()
+          .from(mcpServers)
+          .where(eq(mcpServers.id, input.serverId))
+          .get();
+        if (existing?.headersEnc) {
+          savedHeaders = this.decryptKvMap(existing.headersEnc, true, "请求头");
+        }
       }
-      return { ok: true, tools: [] };
+      const headers = this.mergeHeaders(savedHeaders, input.headers);
+      const timeoutMs = (input.timeoutSeconds ?? 15) * 1000;
+      const { sessionId } = await this.openHttpMcpSession(input.url, headers, timeoutMs);
+      const listResult = (await this.sendHttpMcpRequest(
+        input.url,
+        headers,
+        sessionId,
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+          params: {},
+        },
+        timeoutMs,
+      )) as {
+        tools?: Array<{
+          name?: string;
+          description?: string;
+          inputSchema?: unknown;
+          annotations?: { readOnlyHint?: boolean };
+        }>;
+      } | null;
+
+      const tools: McpToolSummary[] = Array.isArray(listResult?.tools)
+        ? listResult.tools
+            .filter((t): t is NonNullable<typeof t> & { name: string } => Boolean(t?.name))
+            .map((t) => ({
+              name: t.name,
+              rawName: t.name,
+              description: t.description ?? "",
+              rawDescription: t.description ?? "",
+              tags: [],
+              inputSchema: t.inputSchema,
+              readOnly: Boolean(t.annotations?.readOnlyHint),
+              enabled: true,
+              serverSlug: input.slug || "",
+              kind: "external",
+            }))
+        : [];
+
+      return { ok: true, tools };
     }
 
     // stdio check: verify command exists
@@ -1328,6 +1527,7 @@ export class McpService {
     const now = new Date().toISOString();
     let status = "connected";
     let lastError = "";
+    let toolsJson = existing.toolsJson;
     try {
       let args: string[] = [];
       try {
@@ -1335,7 +1535,8 @@ export class McpService {
       } catch {
         args = [];
       }
-      await this.testServer({
+      const res = await this.testServer({
+        serverId: existing.id,
         slug: existing.slug,
         name: existing.name,
         transport: (existing.transport as "stdio" | "http") || "stdio",
@@ -1345,7 +1546,19 @@ export class McpService {
         cwd: existing.cwd,
         url: existing.url,
         timeoutSeconds: existing.timeoutSeconds,
+        headers: this.decryptKvMap(existing.headersEnc, true, "请求头"),
+        env: this.decryptKvMap(existing.envEnc, false, "环境变量"),
       });
+      if (existing.transport === "http") {
+        toolsJson = JSON.stringify(
+          res.tools.map((t) => ({
+            name: t.rawName,
+            description: t.rawDescription ?? t.description ?? "",
+            inputSchema: t.inputSchema,
+            readOnly: t.readOnly,
+          })),
+        );
+      }
     } catch (err) {
       status = "error";
       lastError = err instanceof Error ? err.message : String(err);
@@ -1353,7 +1566,7 @@ export class McpService {
 
     const updated = this.appDb.db
       .update(mcpServers)
-      .set({ status, lastError, updatedAt: now })
+      .set({ status, lastError, toolsJson, updatedAt: now })
       .where(eq(mcpServers.id, id))
       .returning()
       .get();

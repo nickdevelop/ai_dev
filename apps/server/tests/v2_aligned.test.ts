@@ -1979,4 +1979,185 @@ rl.on("line", (line) => {
       pageRuntime.close();
     }
   });
+
+  test("21. External Streamable HTTP MCP reuses saved auth headers across test/reconnect/update and parses SSE", async () => {
+    const mockMcp = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        if (req.headers.get("authorization") !== "Bearer test") {
+          return new Response("Unauthorized", { status: 401 });
+        }
+        const accept = req.headers.get("accept") ?? "";
+        if (!accept.includes("application/json") || !accept.includes("text/event-stream")) {
+          return new Response("Not Acceptable", { status: 406 });
+        }
+        const body = (await req.json()) as {
+          id?: number | string | null;
+          method?: string;
+          params?: { name?: string; arguments?: Record<string, unknown> };
+        };
+        const sse = (payload: unknown) =>
+          new Response(`event: message\ndata: ${JSON.stringify(payload)}\n\n`, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/event-stream",
+              "Mcp-Session-Id": "sess-demo-1",
+            },
+          });
+
+        if (body.method === "initialize") {
+          return sse({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              protocolVersion: "2024-11-05",
+              capabilities: { tools: { listChanged: true } },
+              serverInfo: { name: "mcp-demo", version: "0.1.0" },
+            },
+          });
+        }
+        if (body.method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        if (body.method === "tools/list") {
+          if (req.headers.get("mcp-session-id") !== "sess-demo-1") {
+            return new Response("Missing session id", { status: 400 });
+          }
+          return sse({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              tools: [
+                {
+                  name: "echo_demo",
+                  description: "Echo input",
+                  inputSchema: { type: "object", properties: { msg: { type: "string" } } },
+                  annotations: { readOnlyHint: true },
+                },
+              ],
+            },
+          });
+        }
+        if (body.method === "tools/call") {
+          if (req.headers.get("mcp-session-id") !== "sess-demo-1") {
+            return new Response("Missing session id", { status: 400 });
+          }
+          return sse({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: `echo:${String(body.params?.arguments?.msg ?? "")}:custom=${req.headers.get("x-custom") ?? ""}`,
+                },
+              ],
+            },
+          });
+        }
+        return new Response("Unknown method", { status: 404 });
+      },
+    });
+
+    const mcpUrl = `http://127.0.0.1:${mockMcp.port}/mcp`;
+    try {
+      // 1. Create external HTTP MCP server with Authorization header
+      const createRes = await authedReq("/api/mcp/servers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: "demo-sse",
+          name: "示例工具",
+          transport: "http",
+          enabled: true,
+          url: mcpUrl,
+          timeoutSeconds: 15,
+          headers: { Authorization: "Bearer test" },
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as { id: number; headerKeys?: string[] };
+      expect(created.headerKeys).toContain("Authorization");
+
+      // 2. Test in edit mode with serverId only (no headers field) -> reuses stored Authorization
+      const testRes = await authedReq("/api/mcp/servers/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serverId: created.id,
+          slug: "demo-sse",
+          name: "示例工具",
+          transport: "http",
+          enabled: true,
+          url: mcpUrl,
+          timeoutSeconds: 15,
+        }),
+      });
+      expect(testRes.status).toBe(200);
+      const testJson = (await testRes.json()) as {
+        ok: boolean;
+        tools: Array<{ name: string; readOnly: boolean }>;
+      };
+      expect(testJson.ok).toBe(true);
+      expect(testJson.tools.length).toBe(1);
+      expect(testJson.tools[0]!.name).toBe("echo_demo");
+      expect(testJson.tools[0]!.readOnly).toBe(true);
+
+      // 3. Reconnect reuses stored headers and persists discovered tools
+      const recRes = await authedReq(`/api/mcp/servers/${created.id}/reconnect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(recRes.status).toBe(200);
+      const recJson = (await recRes.json()) as {
+        status: string;
+        toolCount: number;
+        tools: Array<{ name: string }>;
+      };
+      expect(recJson.status).toBe("connected");
+      expect(recJson.toolCount).toBe(1);
+      expect(recJson.tools[0]!.name).toBe("echo_demo");
+
+      // 4. Updating with an additional header merges instead of wiping Authorization
+      const updRes = await authedReq(`/api/mcp/servers/${created.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          headers: { "X-Custom": "ok" },
+        }),
+      });
+      expect(updRes.status).toBe(200);
+      const updJson = (await updRes.json()) as { headerKeys?: string[] };
+      expect(updJson.headerKeys).toContain("Authorization");
+      expect(updJson.headerKeys).toContain("X-Custom");
+
+      // 5. Gateway tools/call sends Accept + Authorization + X-Custom + Mcp-Session-Id and parses SSE
+      const tokRes = await authedReq("/api/mcp/gateway/token", { method: "POST" });
+      expect(tokRes.status).toBe(200);
+      const { token } = (await tokRes.json()) as { token: string };
+      const callRes = await runtime.app.request("/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "tools/call",
+          params: { name: "echo_demo", arguments: { msg: "hi" } },
+        }),
+      });
+      expect(callRes.status).toBe(200);
+      const callJson = (await callRes.json()) as {
+        result?: { isError?: boolean; content?: Array<{ text?: string }> };
+      };
+      expect(callJson.result?.isError).toBe(false);
+      expect(callJson.result?.content?.[0]?.text).toContain("echo:hi:custom=ok");
+    } finally {
+      mockMcp.stop(true);
+    }
+  });
 });
