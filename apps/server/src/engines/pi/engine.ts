@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { ModelThinkingLevel } from "@dev-platform/shared";
+import type { FileDiffInfo, ModelThinkingLevel, ToolKind, ToolStatus } from "@dev-platform/shared";
 import { Agent, type AgentEvent, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, InMemoryCredentialStore, type Message, type Model } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
@@ -27,6 +27,7 @@ import {
 } from "./model-config.ts";
 import { SqlitePiSessionStore } from "./session-store.ts";
 import { createProviderStreamFn } from "./stream-bridge.ts";
+import { extractPiResultDiffs, ToolCallAggregator } from "../tool-normalize.ts";
 
 export interface PiHistoryMessage {
   role: "user" | "assistant";
@@ -40,9 +41,14 @@ export interface PiTurnEvent {
   durationMs?: number;
   callId?: string;
   name?: string;
+  title?: string;
+  kind?: ToolKind;
+  targets?: string[];
   input?: unknown;
   output?: string;
   isError?: boolean;
+  status?: ToolStatus;
+  metadata?: { files?: FileDiffInfo[] };
   model?: { id: string; provider: string; variant?: string };
   usage?: {
     input: number;
@@ -510,6 +516,7 @@ export class PiEngine {
     let pendingThinking = "";
     let thinkingStartedAt = 0;
     let lastUsage: PiRunResult["usage"] | undefined;
+    const tools = new ToolCallAggregator();
 
     const flushThinking = () => {
       if (!pendingThinking) return;
@@ -537,18 +544,49 @@ export class PiEngine {
         }
       } else if (event.type === "tool_execution_start") {
         flushThinking();
-        req.onEvent({
-          type: "tool_call",
+        const snapshot = tools.upsert({
           callId: event.toolCallId,
           name: event.toolName,
           input: event.args,
+          status: "running",
+        });
+        req.onEvent({
+          type: "tool_call",
+          callId: snapshot.callId,
+          name: snapshot.name,
+          title: snapshot.title,
+          kind: snapshot.kind,
+          targets: snapshot.targets,
+          input: snapshot.input,
+          status: snapshot.status,
         });
       } else if (event.type === "tool_execution_end") {
+        const rawRes = event.result as { details?: unknown } | undefined;
+        const output = extractToolResultText(event.result);
+        const prev = tools.upsert({
+          callId: event.toolCallId,
+          output,
+          isError: Boolean(event.isError),
+          status: event.isError ? "failed" : "completed",
+        });
+        const files = extractPiResultDiffs(rawRes?.details, prev.input);
+        const snapshot =
+          files.length > 0
+            ? tools.upsert({ callId: event.toolCallId, files })
+            : prev;
+        tools.settle(event.toolCallId);
         req.onEvent({
           type: "tool_result",
-          callId: event.toolCallId,
-          output: extractToolResultText(event.result),
-          isError: Boolean(event.isError),
+          callId: snapshot.callId,
+          name: snapshot.name,
+          title: snapshot.title,
+          kind: snapshot.kind,
+          targets: snapshot.targets,
+          input: snapshot.input,
+          output: snapshot.output ?? "",
+          isError: snapshot.isError,
+          status: snapshot.status,
+          metadata: snapshot.metadata,
         });
       } else if (event.type === "message_end") {
         const msg = event.message as AssistantMessage | undefined;
@@ -576,6 +614,21 @@ export class PiEngine {
       };
     } finally {
       flushThinking();
+      for (const pending of tools.flushPending(req.signal.aborted ? "cancelled" : "failed")) {
+        req.onEvent({
+          type: "tool_result",
+          callId: pending.callId,
+          name: pending.name,
+          title: pending.title,
+          kind: pending.kind,
+          targets: pending.targets,
+          input: pending.input,
+          output: pending.output ?? "",
+          isError: pending.isError,
+          status: pending.status,
+          metadata: pending.metadata,
+        });
+      }
       unsubscribe();
       req.signal.removeEventListener("abort", onAbort);
       if (this.sessionStore) {
@@ -652,6 +705,7 @@ export class PiEngine {
     let pendingThinking = "";
     let thinkingStartedAt = 0;
     let lastUsage: PiRunResult["usage"] | undefined;
+    const chatTools = new ToolCallAggregator();
 
     const flushThinking = () => {
       if (!pendingThinking) return;
@@ -679,18 +733,49 @@ export class PiEngine {
         }
       } else if (event.type === "tool_execution_start") {
         flushThinking();
-        req.onEvent({
-          type: "tool_call",
+        const snapshot = chatTools.upsert({
           callId: event.toolCallId,
           name: event.toolName,
           input: event.args,
+          status: "running",
+        });
+        req.onEvent({
+          type: "tool_call",
+          callId: snapshot.callId,
+          name: snapshot.name,
+          title: snapshot.title,
+          kind: snapshot.kind,
+          targets: snapshot.targets,
+          input: snapshot.input,
+          status: snapshot.status,
         });
       } else if (event.type === "tool_execution_end") {
+        const rawRes = event.result as { details?: unknown } | undefined;
+        const output = extractToolResultText(event.result);
+        const prev = chatTools.upsert({
+          callId: event.toolCallId,
+          output,
+          isError: Boolean(event.isError),
+          status: event.isError ? "failed" : "completed",
+        });
+        const files = extractPiResultDiffs(rawRes?.details, prev.input);
+        const snapshot =
+          files.length > 0
+            ? chatTools.upsert({ callId: event.toolCallId, files })
+            : prev;
+        chatTools.settle(event.toolCallId);
         req.onEvent({
           type: "tool_result",
-          callId: event.toolCallId,
-          output: extractToolResultText(event.result),
-          isError: Boolean(event.isError),
+          callId: snapshot.callId,
+          name: snapshot.name,
+          title: snapshot.title,
+          kind: snapshot.kind,
+          targets: snapshot.targets,
+          input: snapshot.input,
+          output: snapshot.output ?? "",
+          isError: snapshot.isError,
+          status: snapshot.status,
+          metadata: snapshot.metadata,
         });
       } else if (event.type === "message_end") {
         const msg = event.message as AssistantMessage | undefined;

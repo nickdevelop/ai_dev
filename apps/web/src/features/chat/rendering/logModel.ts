@@ -109,6 +109,9 @@ function lookupInputString(record: Record<string, unknown>, keys: string[], unwr
 }
 
 export function toolArgument(entry: ChatEntry): string {
+  if (entry.targets && entry.targets.length > 0 && entry.targets[0].trim() !== '') {
+    return entry.targets[0].trim()
+  }
   const input = entry.input
   if (input === null || input === undefined) return ''
   const unwrapQuotes = !isShellCall(entry)
@@ -144,6 +147,19 @@ export interface LogModel {
   visibleEntries: ChatEntry[]
 }
 
+function isAggregatedToolResult(entry: ChatEntry): boolean {
+  return (
+    entry.kind === 'tool_result' &&
+    Boolean(
+      entry.name ||
+        entry.title ||
+        entry.toolKind ||
+        (entry.targets && entry.targets.length > 0) ||
+        entry.input !== undefined,
+    )
+  )
+}
+
 export function buildLogModel(messages: ChatEntry[]): LogModel {
   const resultsByCall = new Map<string, ChatEntry>()
   for (const entry of messages) {
@@ -155,23 +171,64 @@ export function buildLogModel(messages: ChatEntry[]): LogModel {
   }
   const resultForCall: ResultLookup = (entry) =>
     entry.callId ? resultsByCall.get(entry.callId) : undefined
-  // A result whose call is present renders inside that call's block, so it is
-  // dropped from the top-level list. A result with no matching call (a
-  // truncated history, say) stays on its own so its output is never lost.
-  // A call id seen twice (legacy transcripts recorded both the handoff batch
-  // and the per-call write) keeps only its first card: both copies answer the
-  // same result, so the second one would merely repeat the invocation.
+
   const seenCalls = new Set<string>()
-  const visibleEntries = messages.filter((entry) => {
+  const visibleEntries: ChatEntry[] = []
+  for (const entry of messages) {
     if (entry.kind === 'tool_result' && entry.callId !== undefined && callIds.has(entry.callId)) {
-      return false
+      continue
     }
-    if (entry.kind === 'tool_call' && entry.callId) {
-      if (seenCalls.has(entry.callId)) return false
-      seenCalls.add(entry.callId)
+    if (entry.kind === 'tool_call') {
+      if (entry.callId) {
+        if (seenCalls.has(entry.callId)) continue
+        seenCalls.add(entry.callId)
+      }
+      const res = entry.callId ? resultsByCall.get(entry.callId) : undefined
+      if (res) {
+        // Enrich live tool_call card with canonical fields from the aggregated terminal result
+        visibleEntries.push({
+          ...entry,
+          name: res.name || entry.name,
+          title: res.title || entry.title,
+          toolKind: res.toolKind || entry.toolKind,
+          targets: res.targets && res.targets.length > 0 ? res.targets : entry.targets,
+          input: res.input !== undefined ? res.input : entry.input,
+          status: res.status || entry.status,
+        })
+      } else {
+        visibleEntries.push(entry)
+      }
+      continue
     }
-    return true
-  })
+    // Option B: promote standalone aggregated tool_result into a full tool_call card
+    // paired with itself in resultsByCall so every view renders it uniformly.
+    if (isAggregatedToolResult(entry)) {
+      const syntheticCallId = entry.callId || `agg:${entry.id}`
+      if (entry.callId && !resultsByCall.has(entry.callId)) {
+        resultsByCall.set(entry.callId, entry)
+      } else if (!entry.callId) {
+        resultsByCall.set(syntheticCallId, entry)
+      }
+      visibleEntries.push({
+        id: `${entry.id}:call`,
+        kind: 'tool_call',
+        role: 'assistant',
+        text: entry.name || entry.title || 'tool',
+        streaming: false,
+        timestamp: entry.timestamp,
+        sequence: entry.sequence,
+        callId: syntheticCallId,
+        name: entry.name || entry.title || 'tool',
+        title: entry.title,
+        toolKind: entry.toolKind,
+        targets: entry.targets,
+        status: entry.status ?? (entry.isError ? 'failed' : 'completed'),
+        input: entry.input,
+      })
+      continue
+    }
+    visibleEntries.push(entry)
+  }
   return { resultsByCall, callIds, resultForCall, visibleEntries }
 }
 
@@ -291,6 +348,14 @@ export function isSkillCall(entry: ChatEntry): boolean {
 export function toolCategoryLabel(entry: ChatEntry): string {
   if (isSkillCall(entry)) return '技能'
   if (isQuestionCall(entry)) return '确认'
+  if (entry.toolKind === 'read') return '文件读取'
+  if (entry.toolKind === 'edit') return '文件编辑'
+  if (entry.toolKind === 'write') return '文件写入'
+  if (entry.toolKind === 'bash') return 'Shell'
+  if (entry.toolKind === 'search') return '搜索'
+  if (entry.toolKind === 'fetch') return '网页获取'
+  if (entry.toolKind === 'subagent') return '子任务'
+  if (entry.toolKind === 'question') return '确认'
   if (isShellCall(entry)) return 'Shell'
   const kind = toolKind(entry)
   if (kind === 'read') return '文件读取'
@@ -300,7 +365,7 @@ export function toolCategoryLabel(entry: ChatEntry): string {
   if (kind === 'fetch') return '网页获取'
   const name = (entry.name ?? entry.text ?? '').toLowerCase()
   if (name.includes('task') || name.includes('agent')) return '子任务'
-  return toolName(entry) || '工具'
+  return entry.title || toolName(entry) || '工具'
 }
 
 export function stepCategoryCounts(entries: ChatEntry[]): StepCategoryCount[] {
@@ -379,7 +444,9 @@ export function prettyInput(entry: ChatEntry): string {
 // --- Desktop-style edit rendering (opencode + pi) ---
 
 export function isEditCall(entry: ChatEntry): boolean {
-  return entry.kind === 'tool_call' && (entry.name ?? entry.text ?? '').toLowerCase() === 'edit'
+  if (entry.kind !== 'tool_call') return false
+  if (entry.toolKind === 'edit' || entry.toolKind === 'write') return true
+  return (entry.name ?? entry.text ?? '').toLowerCase() === 'edit'
 }
 
 // The tool calls whose detail is worth the space: an edit's diff and a shell
@@ -397,9 +464,9 @@ const SHELL_TOOL_NAMES = new Set([
 ])
 
 export function isShellCall(entry: ChatEntry): boolean {
-  return (
-    entry.kind === 'tool_call' && SHELL_TOOL_NAMES.has((entry.name ?? entry.text ?? '').toLowerCase())
-  )
+  if (entry.kind !== 'tool_call') return false
+  if (entry.toolKind === 'bash') return true
+  return SHELL_TOOL_NAMES.has((entry.name ?? entry.text ?? '').toLowerCase())
 }
 
 // The question tool asks the user to choose among options. Its row folds like
@@ -670,6 +737,12 @@ export type ToolKind = 'question' | 'read' | 'edit' | 'bash' | 'search' | 'fetch
 
 export function toolKind(entry: ChatEntry): ToolKind {
   if (isQuestionCall(entry)) return 'question'
+  if (entry.toolKind === 'read') return 'read'
+  if (entry.toolKind === 'edit' || entry.toolKind === 'write') return 'edit'
+  if (entry.toolKind === 'bash') return 'bash'
+  if (entry.toolKind === 'search') return 'search'
+  if (entry.toolKind === 'fetch') return 'fetch'
+  if (entry.toolKind === 'question') return 'question'
   const name = (entry.name ?? entry.text ?? '').toLowerCase()
   if (name.includes('read')) return 'read'
   if (name.includes('edit') || name.includes('write')) return 'edit'

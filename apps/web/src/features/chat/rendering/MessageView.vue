@@ -850,7 +850,8 @@ async function copyMessage(entry: ChatEntry) {
                       :is-error="resultForCall(entry)?.isError"
                     />
                     <template v-else>
-                      <pre v-if="toolArgument(entry)" class="tool-args">{{ toolArgument(entry) }}</pre>
+                      <pre v-if="prettyInput(entry)" class="tool-args" data-test="tool-input">{{ prettyInput(entry) }}</pre>
+                      <pre v-else-if="toolArgument(entry)" class="tool-args">{{ toolArgument(entry) }}</pre>
                       <ToolOutput
                         v-if="resultForCall(entry)"
                         :text="resultForCall(entry)?.text ?? ''"

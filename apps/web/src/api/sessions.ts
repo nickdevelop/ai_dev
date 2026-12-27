@@ -203,10 +203,28 @@ export interface ThinkingPayload {
   durationMs?: number
 }
 
+export type CanonicalToolKind =
+  | 'read'
+  | 'edit'
+  | 'write'
+  | 'bash'
+  | 'search'
+  | 'fetch'
+  | 'subagent'
+  | 'question'
+  | 'mcp'
+  | 'other'
+
+export type CanonicalToolStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+
 export interface ToolCallPayload {
   callId: string
   name: string
+  title?: string
+  kind?: CanonicalToolKind
+  targets?: string[]
   input?: unknown
+  status?: CanonicalToolStatus
 }
 
 export interface FileDiffInfo {
@@ -219,8 +237,14 @@ export interface FileDiffInfo {
 
 export interface ToolResultPayload {
   callId: string
+  name?: string
+  title?: string
+  kind?: CanonicalToolKind
+  targets?: string[]
+  input?: unknown
   output?: string
   isError: boolean
+  status?: CanonicalToolStatus
   metadata?: { files?: FileDiffInfo[] }
 }
 
@@ -297,10 +321,12 @@ export interface SessionHistory {
 }
 
 export interface SessionHistoryOptions {
-  // Requested page size; omitted keeps the legacy full read.
+  // Requested page size; omitted keeps the full read.
   limit?: number
   // Opaque cursor returned as nextCursor by the previous page.
   before?: string
+  // Incremental lower-bound sequence cursor (returns events with sequence > after).
+  after?: string
   // false asks the server to describe images by URL instead of inline base64.
   includeImages?: boolean
 }
@@ -370,6 +396,9 @@ export function getSessionHistory(
   }
   if (options?.before) {
     params.set('before', options.before)
+  }
+  if (options?.after) {
+    params.set('after', options.after)
   }
   if (options?.includeImages !== undefined) {
     params.set('includeImages', String(options.includeImages))

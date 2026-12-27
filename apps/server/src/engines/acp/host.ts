@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FileDiffInfo, ToolKind, ToolStatus } from "@dev-platform/shared";
 import {
   ClientApp,
   ndJsonStream,
@@ -11,6 +12,7 @@ import { spawnCompat } from "../../infra/runtime.ts";
 import { ensureAgyWorkspaceTrusted, resolveAcpCommand, type AcpBackendId } from "./adapters.ts";
 import type { InteractionCoordinator } from "../elicitation.ts";
 import { toEngineImageBlocks, type ImageAttachmentInput } from "../images.ts";
+import { ToolCallAggregator } from "../tool-normalize.ts";
 
 export interface AcpRunRequest {
   sessionId: string;
@@ -40,8 +42,29 @@ export type AcpNormalizedEmit =
       final: boolean;
       model?: { id: string; provider: string; variant?: string };
     }
-  | { type: "tool_call"; callId: string; name: string; input?: unknown }
-  | { type: "tool_result"; callId: string; output?: string; isError: boolean }
+  | {
+      type: "tool_call";
+      callId: string;
+      name: string;
+      title?: string;
+      kind?: ToolKind;
+      targets?: string[];
+      input?: unknown;
+      status?: ToolStatus;
+    }
+  | {
+      type: "tool_result";
+      callId: string;
+      name?: string;
+      title?: string;
+      kind?: ToolKind;
+      targets?: string[];
+      input?: unknown;
+      output?: string;
+      isError: boolean;
+      status?: ToolStatus;
+      metadata?: { files?: FileDiffInfo[] };
+    }
   | {
       type: "interaction";
       id: string;
@@ -67,6 +90,7 @@ interface AcpActiveTurn {
   fullText: string;
   thinkingText: string;
   thinkingStartedAt: number;
+  tools: ToolCallAggregator;
   permissionMode?: string;
   interactions: InteractionCoordinator;
   signal: AbortSignal;
@@ -353,23 +377,97 @@ export class AcpSharedHost {
       } else if (kind === "tool_call") {
         this.flushThinking(turn);
         const callId = String(update.toolCallId ?? randomUUID());
-        const name = String(update.title ?? update.kind ?? "tool");
-        turn.onEvent({ type: "tool_call", callId, name, input: update.rawInput });
-      } else if (kind === "tool_call_update") {
-        const status = String(update.status ?? "");
-        if (status === "completed" || status === "failed") {
-          const callId = String(update.toolCallId ?? "");
-          const output =
-            typeof update.rawOutput === "string"
-              ? update.rawOutput
-              : update.rawOutput !== undefined
-                ? JSON.stringify(update.rawOutput)
-                : "";
+        const snapshot = turn.tools.upsert({
+          callId,
+          title: typeof update.title === "string" ? update.title : undefined,
+          acpKind: typeof update.kind === "string" ? update.kind : undefined,
+          input: update.rawInput,
+          locations: update.locations,
+          content: update.content,
+          rawOutput: update.rawOutput,
+          status:
+            update.status === "completed"
+              ? "completed"
+              : update.status === "failed"
+                ? "failed"
+                : "running",
+        });
+        if (snapshot.status === "completed" || snapshot.status === "failed") {
+          turn.tools.settle(callId);
           turn.onEvent({
             type: "tool_result",
-            callId,
-            output,
-            isError: status === "failed",
+            callId: snapshot.callId,
+            name: snapshot.name,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            targets: snapshot.targets,
+            input: snapshot.input,
+            output: snapshot.output ?? "",
+            isError: snapshot.isError,
+            status: snapshot.status,
+            metadata: snapshot.metadata,
+          });
+        } else {
+          turn.onEvent({
+            type: "tool_call",
+            callId: snapshot.callId,
+            name: snapshot.name,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            targets: snapshot.targets,
+            input: snapshot.input,
+            status: snapshot.status,
+          });
+        }
+      } else if (kind === "tool_call_update") {
+        const callId = String(update.toolCallId ?? "");
+        if (!callId) return;
+        const rawStatus = String(update.status ?? "");
+        const mappedStatus: ToolStatus | undefined =
+          rawStatus === "completed"
+            ? "completed"
+            : rawStatus === "failed"
+              ? "failed"
+              : rawStatus === "in_progress"
+                ? "running"
+                : rawStatus === "pending"
+                  ? "pending"
+                  : undefined;
+        const snapshot = turn.tools.upsert({
+          callId,
+          title: typeof update.title === "string" ? update.title : undefined,
+          acpKind: typeof update.kind === "string" ? update.kind : undefined,
+          input: update.rawInput,
+          locations: update.locations,
+          content: update.content,
+          rawOutput: update.rawOutput,
+          status: mappedStatus,
+        });
+        if (rawStatus === "completed" || rawStatus === "failed") {
+          turn.tools.settle(callId);
+          turn.onEvent({
+            type: "tool_result",
+            callId: snapshot.callId,
+            name: snapshot.name,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            targets: snapshot.targets,
+            input: snapshot.input,
+            output: snapshot.output ?? "",
+            isError: snapshot.isError,
+            status: snapshot.status,
+            metadata: snapshot.metadata,
+          });
+        } else {
+          turn.onEvent({
+            type: "tool_call",
+            callId: snapshot.callId,
+            name: snapshot.name,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            targets: snapshot.targets,
+            input: snapshot.input,
+            status: snapshot.status,
           });
         }
       }
@@ -689,6 +787,7 @@ export class AcpSharedHost {
         fullText: "",
         thinkingText: "",
         thinkingStartedAt: 0,
+        tools: new ToolCallAggregator(),
         permissionMode: req.permissionMode,
         interactions: req.interactions,
         signal: req.signal,
@@ -786,6 +885,24 @@ export class AcpSharedHost {
       throw this.formatError(err);
     } finally {
       if (cancelGraceTimer) clearTimeout(cancelGraceTimer);
+      if (activeTurn) {
+        const flushStatus: ToolStatus = req.signal.aborted ? "cancelled" : "failed";
+        for (const pending of activeTurn.tools.flushPending(flushStatus)) {
+          req.onEvent({
+            type: "tool_result",
+            callId: pending.callId,
+            name: pending.name,
+            title: pending.title,
+            kind: pending.kind,
+            targets: pending.targets,
+            input: pending.input,
+            output: pending.output ?? "",
+            isError: pending.isError,
+            status: pending.status,
+            metadata: pending.metadata,
+          });
+        }
+      }
       if (handle && activeTurn && handle.activeTurn === activeTurn) {
         handle.activeTurn = null;
       }

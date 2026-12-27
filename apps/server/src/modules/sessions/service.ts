@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, lt } from "drizzle-orm";
+import type { FileDiffInfo, ToolKind, ToolStatus } from "@dev-platform/shared";
+import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
 import { agentRoles, projects, prompts, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
 import type { InteractionCoordinator } from "../../engines/elicitation.ts";
@@ -42,8 +43,27 @@ export interface NormalizedEvent {
     usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   };
   thinking?: { text: string; final: boolean; durationMs?: number };
-  toolCall?: { callId: string; name: string; input?: unknown };
-  toolResult?: { callId: string; output?: string; isError: boolean };
+  toolCall?: {
+    callId: string;
+    name: string;
+    title?: string;
+    kind?: ToolKind;
+    targets?: string[];
+    input?: unknown;
+    status?: ToolStatus;
+  };
+  toolResult?: {
+    callId: string;
+    name?: string;
+    title?: string;
+    kind?: ToolKind;
+    targets?: string[];
+    input?: unknown;
+    output?: string;
+    isError: boolean;
+    status?: ToolStatus;
+    metadata?: { files?: FileDiffInfo[] };
+  };
   error?: { code?: string; message: string };
   turn?: { id: string; phase: "started" | "ended"; outcome?: "completed" | "cancelled" | "failed" };
   interaction?: {
@@ -941,7 +961,7 @@ export class CodingSessionService {
   getHistory(
     projectId: number,
     sessionId: string,
-    opts?: { limit?: number; before?: string },
+    opts?: { limit?: number; before?: string; after?: string },
   ) {
     const row = this.appDb.db
       .select()
@@ -961,6 +981,17 @@ export class CodingSessionService {
         return { events: [] as NormalizedEvent[], truncated: false, hasMore: false };
       }
       conditions.push(lt(sessionEvents.sequence, beforeSeq));
+    }
+    const rawAfter = opts?.after?.trim();
+    if (rawAfter) {
+      if (!/^\d+$/.test(rawAfter)) {
+        return { events: [] as NormalizedEvent[], truncated: false, hasMore: false };
+      }
+      const afterSeq = Number(rawAfter);
+      if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) {
+        return { events: [] as NormalizedEvent[], truncated: false, hasMore: false };
+      }
+      conditions.push(gt(sessionEvents.sequence, afterSeq));
     }
 
     const evRows = this.appDb.db
@@ -1224,14 +1255,39 @@ export class CodingSessionService {
                 ev.final,
               );
             } else if (ev.type === "tool_call") {
-              this.appendAndPublish(sessionRow, {
-                type: "tool_call",
-                toolCall: { callId: ev.callId, name: ev.name, input: ev.input },
-              });
+              // Option B: live progress notification only; do not persist intermediate call frames
+              this.appendAndPublish(
+                sessionRow,
+                {
+                  type: "tool_call",
+                  toolCall: {
+                    callId: ev.callId,
+                    name: ev.name,
+                    title: ev.title,
+                    kind: ev.kind,
+                    targets: ev.targets,
+                    input: ev.input,
+                    status: ev.status,
+                  },
+                },
+                false,
+              );
             } else if (ev.type === "tool_result") {
+              // Option B: persist one complete aggregated terminal snapshot per callId
               this.appendAndPublish(sessionRow, {
                 type: "tool_result",
-                toolResult: { callId: ev.callId, output: ev.output, isError: ev.isError },
+                toolResult: {
+                  callId: ev.callId,
+                  name: ev.name,
+                  title: ev.title,
+                  kind: ev.kind,
+                  targets: ev.targets,
+                  input: ev.input,
+                  output: ev.output,
+                  isError: ev.isError,
+                  status: ev.status,
+                  metadata: ev.metadata,
+                },
               });
             } else if (ev.type === "interaction") {
               this.appendAndPublish(
@@ -1301,17 +1357,38 @@ export class CodingSessionService {
                 Boolean(ev.final),
               );
             } else if (ev.type === "tool_call") {
-              this.appendAndPublish(sessionRow, {
-                type: "tool_call",
-                toolCall: { callId: ev.callId ?? "", name: ev.name ?? "", input: ev.input },
-              });
+              // Option B: live progress notification only; do not persist intermediate call frames
+              this.appendAndPublish(
+                sessionRow,
+                {
+                  type: "tool_call",
+                  toolCall: {
+                    callId: ev.callId ?? "",
+                    name: ev.name ?? "",
+                    title: ev.title,
+                    kind: ev.kind,
+                    targets: ev.targets,
+                    input: ev.input,
+                    status: ev.status,
+                  },
+                },
+                false,
+              );
             } else if (ev.type === "tool_result") {
+              // Option B: persist one complete aggregated terminal snapshot per callId
               this.appendAndPublish(sessionRow, {
                 type: "tool_result",
                 toolResult: {
                   callId: ev.callId ?? "",
+                  name: ev.name,
+                  title: ev.title,
+                  kind: ev.kind,
+                  targets: ev.targets,
+                  input: ev.input,
                   output: ev.output,
                   isError: Boolean(ev.isError),
+                  status: ev.status,
+                  metadata: ev.metadata,
                 },
               });
             } else if (ev.type === "interaction" && ev.interaction) {

@@ -7,6 +7,7 @@ import type {
   MessageModel,
   MessageUsage,
 } from '../../api/messageTypes'
+import type { CanonicalToolKind, CanonicalToolStatus } from '../../api/sessions'
 
 export type StreamStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'error' | 'ended'
 
@@ -19,10 +20,15 @@ export interface ChatEntry {
   streaming: boolean
   durationMs?: number
   timestamp?: string
+  sequence?: number
   model?: MessageModel
   usage?: MessageUsage
   callId?: string
   name?: string
+  title?: string
+  toolKind?: CanonicalToolKind
+  targets?: string[]
+  status?: CanonicalToolStatus
   input?: unknown
   isError?: boolean
   diff?: { file: string; patch?: string; additions: number; deletions: number }

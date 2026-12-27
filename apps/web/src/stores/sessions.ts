@@ -158,7 +158,11 @@ export const useSessionsStore = defineStore('sessions', {
     projectId: null as number | null,
     messages: {} as Record<string, ChatEntry[]>,
     streamStatus: {} as Record<string, StreamStatus>,
-    // History is loaded once per session: historyLoaded guards a second fetch,
+    // Canonical persisted event cache per session (strictly ordered by sequence)
+    // and the highest persisted sequence seen so far. Ready for frontend plugins.
+    eventsBySession: {} as Record<string, NormalizedEvent[]>,
+    lastEventSeq: {} as Record<string, number>,
+    // History is loaded once per session: historyLoaded guards a second full fetch,
     // historyError carries a retryable failure, historyTruncated records that
     // the backend only returned the most recent part of the transcript.
     historyLoaded: {} as Record<string, boolean>,
@@ -614,51 +618,70 @@ export const useSessionsStore = defineStore('sessions', {
       consumeEventFrame(this, sessionId, data)
     },
 
-    // loadHistory replays the session's agent-native prior turns into the log
-    // and marks where they end. It is called by openSession before the stream
-    // opens; a failure is recorded for retry and never blocks the live stream.
+    // loadHistory fetches the session's complete canonical persisted event stream
+    // when uncached, or fetches only missing events starting from lastEventSeq
+    // when already cached (incremental `after` cursor sync).
     async loadHistory(projectId: number, sessionId: string) {
-      if (this.historyLoaded[sessionId]) return
       this.historyError[sessionId] = ''
+      const cachedSeq = this.lastEventSeq[sessionId]
+      const hasCache = Boolean(this.historyLoaded[sessionId]) && typeof cachedSeq === 'number'
       try {
         const history = await getSessionHistory(projectId, sessionId, {
-          limit: historyPageSize,
+          ...(hasCache ? { after: String(cachedSeq) } : {}),
           includeImages: false,
         })
-        if (this.historyLoaded[sessionId]) return
-        const existing = this.ensureMessages(sessionId)
-        // Replayed messages are complete and never echo-deduplicated: two
-        // identical user turns in a transcript are two real turns.
-        const entries = historyEntriesFromEvents(sessionId, history.events)
-        const pendingEcho = this.echoPending[sessionId]
-        let baseMessages = existing
-        if (
-          pendingEcho !== undefined &&
-          entries.some((e) => e.kind === 'message' && e.role === 'user' && e.text === pendingEcho)
-        ) {
-          // History already contains the authoritative first user message that was
-          // optimistically appended; drop the pending optimistic entry and clear echoPending.
-          baseMessages = existing.filter(
-            (e) => !(e.kind === 'message' && e.role === 'user' && e.text === pendingEcho),
-          )
-          delete this.echoPending[sessionId]
+        const knownSeqs = new Set<number>(
+          (this.eventsBySession[sessionId] ?? []).map((ev) => ev.sequence),
+        )
+        const freshEvents: NormalizedEvent[] = []
+        for (const ev of history.events) {
+          if (knownSeqs.has(ev.sequence)) continue
+          knownSeqs.add(ev.sequence)
+          freshEvents.push(ev)
         }
-        this.messages[sessionId] = [...baseMessages, ...entries]
-        // The live stream may re-deliver the message the replay ended with;
-        // historyTailGuard spends one live message on that. The guard stays even
-        // though history is no longer marked off by a separator: history and the
-        // resumed turn render as one continuous log, so a boundary marker would
-        // only cut a trailing step group in two.
-        applyHistoryPageMetadata(this, sessionId, {
-          eventsCount: history.events.length,
-          truncated: history.truncated,
-          nextCursor: history.nextCursor,
-          hasMore: history.hasMore,
-        })
-        // The replayed timestamps are the agent's own transcript times and stay
-        // with the bubbles. session.updatedAt is the platform's last-interaction
-        // clock: only real activity (a send, live events) may move it, otherwise
-        // every visit would lift the session to the top of the list.
+        if (freshEvents.length > 0 || !hasCache) {
+          if (!this.eventsBySession[sessionId]) this.eventsBySession[sessionId] = []
+          if (freshEvents.length > 0) {
+            const merged = [...this.eventsBySession[sessionId], ...freshEvents].sort(
+              (a, b) => a.sequence - b.sequence,
+            )
+            this.eventsBySession[sessionId] = merged
+            this.lastEventSeq[sessionId] = merged[merged.length - 1].sequence
+          } else if (!hasCache) {
+            this.lastEventSeq[sessionId] = 0
+          }
+        }
+
+        const existing = this.ensureMessages(sessionId)
+        const entries = historyEntriesFromEvents(sessionId, freshEvents)
+        if (!hasCache) {
+          const pendingEcho = this.echoPending[sessionId]
+          let baseMessages = existing
+          if (
+            pendingEcho !== undefined &&
+            entries.some((e) => e.kind === 'message' && e.role === 'user' && e.text === pendingEcho)
+          ) {
+            baseMessages = existing.filter(
+              (e) => !(e.kind === 'message' && e.role === 'user' && e.text === pendingEcho),
+            )
+            delete this.echoPending[sessionId]
+          }
+          // Keep any live entries that arrived with a higher sequence during fetch
+          const maxFetchedSeq = this.lastEventSeq[sessionId] ?? 0
+          const newerLive = baseMessages.filter(
+            (e) => e.streaming || (typeof e.sequence === 'number' && e.sequence > maxFetchedSeq),
+          )
+          this.messages[sessionId] = [...entries, ...newerLive]
+          applyHistoryPageMetadata(this, sessionId, {
+            eventsCount: history.events.length,
+            truncated: history.truncated,
+            nextCursor: history.nextCursor,
+            hasMore: history.hasMore,
+          })
+        } else if (entries.length > 0) {
+          this.messages[sessionId] = [...existing, ...entries]
+        }
+        this.historyLoaded[sessionId] = true
       } catch (error) {
         if (error instanceof UnauthorizedError) return
         this.historyError[sessionId] = describeApiError(error)
@@ -699,15 +722,13 @@ export const useSessionsStore = defineStore('sessions', {
       }
     },
 
-    // openSession makes a session usable in one ordered step: re-attach the
-    // session (starting a backend instance when none is running), replay its
-    // history, then subscribe. The order is load-bearing, not an optimization:
-    // subscribing first would render live events above the history that
-    // arrives after them.
+    // openSession attaches the live stream first when needed (preventing gap
+    // loss between fetch and subscribe), then loads full history (or catches
+    // up incrementally from lastEventSeq when cached) with sequence dedupe.
     async openSession(projectId: number, sessionId: string) {
       await this.continueSession(projectId, sessionId)
-      await this.loadHistory(projectId, sessionId)
       this.activateSession(projectId, sessionId)
+      await this.loadHistory(projectId, sessionId)
     },
 
     getSessionCommandsCache(sessionId: string): PlatformCommand[] | undefined {
@@ -1158,6 +1179,45 @@ export const useSessionsStore = defineStore('sessions', {
 
     pushEntry(sessionId: string, entry: ChatEntry) {
       this.ensureMessages(sessionId).push(entry)
+    },
+
+    // upsertToolEntry merges incremental live tool_call progress updates by
+    // callId so repeated ACP `tool_call_update` frames enrich one card instead
+    // of duplicating rows.
+    upsertToolEntry(sessionId: string, entry: ChatEntry) {
+      const list = this.ensureMessages(sessionId)
+      if (entry.callId) {
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const prev = list[i]
+          if (prev.kind === 'tool_call' && prev.callId === entry.callId) {
+            if (entry.name) prev.name = entry.name
+            if (entry.title) prev.title = entry.title
+            if (entry.toolKind) prev.toolKind = entry.toolKind
+            if (entry.targets && entry.targets.length > 0) prev.targets = entry.targets
+            if (entry.input !== undefined) prev.input = entry.input
+            if (entry.status) prev.status = entry.status
+            return
+          }
+        }
+      }
+      list.push(entry)
+    },
+
+    // recordPersistedEvent stores a finalized normalized event in the session's
+    // ordered cache, returning false when its sequence was already recorded.
+    recordPersistedEvent(sessionId: string, event: NormalizedEvent): boolean {
+      if (typeof event.sequence !== 'number' || !Number.isFinite(event.sequence)) return true
+      // Ignore ephemeral timestamp-sized sequences emitted with persist=false
+      if (event.sequence > 1_000_000_000_000) return true
+      const list = this.eventsBySession[sessionId] ?? (this.eventsBySession[sessionId] = [])
+      if (list.some((ev) => ev.sequence === event.sequence)) {
+        return false
+      }
+      list.push(event)
+      if (event.sequence > (this.lastEventSeq[sessionId] ?? 0)) {
+        this.lastEventSeq[sessionId] = event.sequence
+      }
+      return true
     },
 
     appendNotice(sessionId: string, text: string) {

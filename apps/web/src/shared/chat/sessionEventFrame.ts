@@ -25,6 +25,8 @@ export interface StreamStore {
   echoPending: Record<string, string>
   sessionById: (sessionId: string) => AgentSession | null
   pushEntry: (sessionId: string, entry: ChatEntry) => void
+  upsertToolEntry?: (sessionId: string, entry: ChatEntry) => void
+  recordPersistedEvent?: (sessionId: string, event: NormalizedEvent) => boolean
   setTurn: (sessionId: string, turn: AgentSession['turn']) => void
   settleStreaming: (sessionId: string) => void
   applyTurn: (sessionId: string, turn: TurnPayload) => void
@@ -68,6 +70,9 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
 
   if (event.type === 'message') {
     if (!event.message) return
+    if (event.message.final && store.recordPersistedEvent) {
+      store.recordPersistedEvent(sessionId, event)
+    }
     if (consumeHistoryGuard(store, sessionId, event.message.role, event.message.text)) return
     if (event.message.role === 'user' && store.echoPending[sessionId] === event.message.text) {
       // The echo of the turn the workbench sent itself: already shown.
@@ -96,6 +101,9 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
     if (!thinking) {
       return
     }
+    if (thinking.final && store.recordPersistedEvent) {
+      store.recordPersistedEvent(sessionId, event)
+    }
     store.appendThinking(sessionId, thinking.text ?? '', Boolean(thinking.final), event.sequence, thinking.durationMs)
     return
   }
@@ -111,8 +119,18 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
     if (event.interaction) store.applyInteraction(sessionId, event.interaction)
     return
   }
+  if (event.type === 'tool_result' || event.type === 'error') {
+    if (store.recordPersistedEvent) {
+      const accepted = store.recordPersistedEvent(sessionId, event)
+      if (!accepted) return
+    }
+  }
   const entry = entryFromEvent(sessionId, event)
   if (!entry) return
+  if (entry.kind === 'tool_call' && store.upsertToolEntry) {
+    store.upsertToolEntry(sessionId, entry)
+    return
+  }
   store.pushEntry(sessionId, entry)
 }
 

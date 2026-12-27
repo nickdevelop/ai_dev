@@ -84,8 +84,13 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         text: event.toolCall.name,
         streaming: false,
         timestamp: event.timestamp,
+        sequence: event.sequence,
         callId: event.toolCall.callId,
         name: event.toolCall.name,
+        title: event.toolCall.title,
+        toolKind: event.toolCall.kind,
+        targets: event.toolCall.targets,
+        status: event.toolCall.status ?? 'running',
         input: event.toolCall.input,
       }
     case 'tool_result':
@@ -97,7 +102,14 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         text: event.toolResult.output ?? '',
         streaming: false,
         timestamp: event.timestamp,
+        sequence: event.sequence,
         callId: event.toolResult.callId,
+        name: event.toolResult.name,
+        title: event.toolResult.title,
+        toolKind: event.toolResult.kind,
+        targets: event.toolResult.targets,
+        status: event.toolResult.status ?? (event.toolResult.isError ? 'failed' : 'completed'),
+        input: event.toolResult.input,
         isError: event.toolResult.isError,
         diff: firstChangedFile(event.toolResult.metadata),
       }
@@ -110,6 +122,7 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         text: event.error.message,
         streaming: false,
         timestamp: event.timestamp,
+        sequence: event.sequence,
       }
     default:
       return null

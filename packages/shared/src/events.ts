@@ -1,6 +1,32 @@
 import { z } from "zod";
 import { FormInfoSchema, SessionStatusSchema, UsageSchema } from "./schemas/session";
 
+export const ToolKindSchema = z.enum([
+  "read",
+  "edit",
+  "write",
+  "bash",
+  "search",
+  "fetch",
+  "subagent",
+  "question",
+  "mcp",
+  "other",
+]);
+export type ToolKind = z.infer<typeof ToolKindSchema>;
+
+export const ToolStatusSchema = z.enum(["pending", "running", "completed", "failed", "cancelled"]);
+export type ToolStatus = z.infer<typeof ToolStatusSchema>;
+
+export const FileDiffInfoSchema = z.object({
+  file: z.string(),
+  patch: z.string().optional(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  status: z.enum(["added", "deleted", "modified"]).optional(),
+});
+export type FileDiffInfo = z.infer<typeof FileDiffInfoSchema>;
+
 export const SseEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("session.status"),

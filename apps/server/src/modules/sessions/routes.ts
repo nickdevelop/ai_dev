@@ -70,8 +70,9 @@ export function createProjectSessionsRoutes(
     const sessionId = c.req.param("sessionId");
     const limit = Number(c.req.query("limit")) || undefined;
     const before = c.req.query("before") || undefined;
+    const after = c.req.query("after") || undefined;
     try {
-      return c.json(svc.getHistory(projectId, sessionId, { limit, before }));
+      return c.json(svc.getHistory(projectId, sessionId, { limit, before, after }));
     } catch {
       return apiError(c, 404, "not_found");
     }
