@@ -999,6 +999,16 @@ export const useSessionsStore = defineStore('sessions', {
       }
     },
 
+    applySessionUpdated(sessionId: string, patch: { title?: string }) {
+      if (!patch || typeof patch.title !== 'string') return
+      const nextTitle = patch.title.trim()
+      if (!nextTitle) return
+      this.sessions = this.sessions.map((entry) =>
+        entry.id === sessionId ? { ...entry, title: nextTitle } : entry,
+      )
+      this.revision++
+    },
+
     hydrateActiveTurn(sessionId: string, activeTurn: TurnSnapshot) {
       if (!activeTurn) return
       if (activeTurn.turnId) {

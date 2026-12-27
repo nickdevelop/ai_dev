@@ -133,6 +133,28 @@ export function createSettingsRoutes(appDb: AppDb, chats?: PureChatService): Hon
     return c.json(next);
   });
 
+  // Session title generation (synced with built-in session-title AI assistant defaultModelId;
+  // enabled iff modelId > 0)
+  app.get("/session-title", (c) => {
+    const stored = getAppConfig(appDb, "settings.session_title", { modelId: 0 });
+    const groupModelId = chats ? chats.getSessionTitleModelId() : 0;
+    return c.json({
+      modelId: groupModelId || Number(stored.modelId) || 0,
+    });
+  });
+
+  app.put("/session-title", async (c) => {
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body) return apiError(c, 400, "invalid_request");
+    const modelId = Number(body.modelId) > 0 ? Number(body.modelId) : 0;
+    const next = { modelId };
+    setAppConfig(appDb, "settings.session_title", next);
+    if (chats) {
+      chats.setSessionTitleModelId(modelId);
+    }
+    return c.json(next);
+  });
+
   // Agent general (global AGENTS.md)
   app.get("/agent-general", (c) => {
     let systemPrompt = "";

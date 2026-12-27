@@ -175,7 +175,7 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` / `POST` | `/api/chats` | 列出对话 / 新建对话并发送首条消息 |
-| `POST` | `/api/chats/ephemeral/stream` | 无落库流式对话（SSE，供快捷助手/独立窗口使用） |
+| `POST` | `/api/chats/ephemeral/stream` | 无落库流式对话（SSE，支持 `context` 与默认附带的 `attachedPrompts` 提示词上下文） |
 | `GET` / `PUT` / `DELETE` | `/api/chats/:id` | 获取对话详情（含消息）/ 重命名或改模型 / 删除对话 |
 | `POST` | `/api/chats/:id/messages` | 追加消息并异步流式生成回复 |
 | `POST` | `/api/chats/:id/stop` | 中止当前生成 |
@@ -227,6 +227,7 @@
 | `GET` / `PUT` | `/api/settings/appearance` | 读取 / 更新外观主题、字号与会话内容最大宽度（`chatMaxWidth`，默认 `700`，范围 `600~960` px）设置 |
 | `GET` / `PUT` | `/api/settings/quick-assistant` | 读取 / 更新快捷助手配置 |
 | `GET` / `PUT` | `/api/settings/prompt-polish` | 读取 / 更新提示词润色配置 |
+| `GET` / `PUT` | `/api/settings/session-title` | 读取 / 更新会话标题生成模型配置（`modelId > 0` 即视为开启） |
 | `GET` / `PUT` | `/api/settings/agent-general` | 读取 / 更新全局 Agent 规则（`AGENTS.md`） |
 | `GET` / `DELETE` | `/api/settings/agent-data/sessions` | 查看 / 清理内置 Agent 会话数据（支持按 `:id` 单删或全清） |
 

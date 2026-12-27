@@ -180,6 +180,11 @@ export class CodingSessionService {
   private eventListeners = new Map<string, Set<(event: NormalizedEvent) => void>>();
   private acpCommandOverride?: (backend: string) => { command: string; args: string[] } | undefined;
   private acpHosts: AcpHostManager;
+  private sessionTitleGenerator?: (rawMessage: string) => Promise<string | null>;
+
+  setSessionTitleGenerator(fn: (rawMessage: string) => Promise<string | null>): void {
+    this.sessionTitleGenerator = fn;
+  }
 
   constructor(
     private appDb: AppDb,
@@ -627,6 +632,7 @@ export class CodingSessionService {
       worktreeId?: number;
       title?: string;
       message?: string;
+      rawMessage?: string;
       images?: unknown[];
       model?: string;
       thinkingLevel?: string;
@@ -643,9 +649,18 @@ export class CodingSessionService {
     const cfg = this.agentRegistry.getConfigRow(backend);
     const normalizedImages = normalizeImageAttachments(body.images);
     const mcpTags = normalizeMcpTags(body.mcpTags);
+    const explicitTitle = body.title?.trim() ?? "";
+    const titleSource =
+      typeof body.rawMessage === "string"
+        ? body.rawMessage.trim()
+        : (body.message?.trim() ?? "");
+    const titleChars = Array.from(titleSource);
+    const truncatedTitle =
+      titleChars.length > 32 ? titleChars.slice(0, 32).join("").trim() : titleSource;
     const title =
-      body.title?.trim() ||
-      (body.message?.trim() ? body.message.trim().slice(0, 48) : normalizedImages.length > 0 ? "图片会话" : "新会话");
+      explicitTitle ||
+      truncatedTitle ||
+      (normalizedImages.length > 0 ? "图片会话" : "新会话");
 
     const row = this.appDb.db
       .insert(sessions)
@@ -683,6 +698,35 @@ export class CodingSessionService {
         thinkingLevel: body.thinkingLevel,
         executionMode: body.executionMode,
       });
+    }
+
+    if (!explicitTitle && titleSource && this.sessionTitleGenerator) {
+      const initialTitle = title;
+      const generator = this.sessionTitleGenerator;
+      void generator(titleSource)
+        .then((generated) => {
+          const nextTitle = generated?.trim();
+          if (!nextTitle || nextTitle === initialTitle) return;
+          const current = this.appDb.db
+            .select({ title: sessions.title })
+            .from(sessions)
+            .where(eq(sessions.id, id))
+            .get();
+          // Skip if the session was deleted or manually renamed before generation finished.
+          if (!current || current.title !== initialTitle) return;
+          this.appDb.db
+            .update(sessions)
+            .set({ title: nextTitle, updatedAt: new Date().toISOString() })
+            .where(eq(sessions.id, id))
+            .run();
+          this.bus.publish("sessions", id, "session_updated", {
+            sessionId: id,
+            title: nextTitle,
+          });
+        })
+        .catch(() => {
+          // Silent fallback: keep initial truncated title.
+        });
     }
 
     return { session: this.toDto(row) };

@@ -48,6 +48,7 @@ export interface StreamStore {
   applyLifecycle: (sessionId: string, event: NormalizedEvent) => void
   applyTurnProgress?: (sessionId: string, progress: TurnProgress) => void
   applyTurnChanges?: (sessionId: string, changes: TurnChangeSet) => void
+  applySessionUpdated?: (sessionId: string, patch: { title?: string }) => void
   hydrateActiveTurn?: (sessionId: string, activeTurn: TurnSnapshot) => void
   repairDanglingEntries: (projectId: number, sessionId: string) => Promise<void>
   rebuildFromHistory: (projectId: number, sessionId: string) => Promise<void>

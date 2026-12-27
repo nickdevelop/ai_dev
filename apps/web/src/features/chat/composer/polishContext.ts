@@ -1,4 +1,30 @@
+import type { AttachedPolishPrompt } from '../../../api/chats'
+import type { AttachedPromptTag } from '../../../shared/types/composer'
 import type { ChatEntry } from '../state/entry'
+
+// buildAttachedPolishPrompts collects the full content of attached role/flow
+// prompts so prompt polishing respects active constraints without summarizing.
+export function buildAttachedPolishPrompts(
+  rolePrompt?: AttachedPromptTag | null,
+  flowPrompt?: AttachedPromptTag | null,
+): AttachedPolishPrompt[] {
+  const result: AttachedPolishPrompt[] = []
+  if (rolePrompt?.content?.trim()) {
+    result.push({
+      kind: 'role',
+      name: rolePrompt.name?.trim() || undefined,
+      content: rolePrompt.content.trim(),
+    })
+  }
+  if (flowPrompt?.content?.trim()) {
+    result.push({
+      kind: 'flow',
+      name: flowPrompt.name?.trim() || undefined,
+      content: flowPrompt.content.trim(),
+    })
+  }
+  return result
+}
 
 const MAX_CODE_BLOCK_LINES = 10
 const MAX_ASSISTANT_CHARS = 800

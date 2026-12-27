@@ -39,8 +39,12 @@ const {
   promptPolish,
   promptPolishSaving,
   promptPolishLoading,
+  sessionTitle,
+  sessionTitleSaving,
+  sessionTitleLoading,
   error,
   promptPolishError,
+  sessionTitleError,
 } = storeToRefs(settings)
 const DEFAULT_PLANTUML_SERVER_URL = 'https://www.plantuml.com/plantuml'
 
@@ -52,6 +56,7 @@ const PLANTUML_MODES = [
 onMounted(() => {
   void settings.loadAppearance()
   void settings.loadPromptPolish()
+  void settings.loadSessionTitle()
   if (modelsStore.services.length === 0) {
     void modelsStore.load()
   }
@@ -63,6 +68,9 @@ watch(error, (message) => {
   if (message) ElMessage.error(message)
 })
 watch(promptPolishError, (message) => {
+  if (message) ElMessage.error(message)
+})
+watch(sessionTitleError, (message) => {
   if (message) ElMessage.error(message)
 })
 
@@ -131,6 +139,19 @@ async function onPromptPolishModelChange(value: number | undefined) {
   })
   if (!ok) {
     ElMessage.error(settings.promptPolishError || '保存提示词润色模型失败')
+  }
+}
+
+const sessionTitleModelValue = computed(() =>
+  sessionTitle.value.modelId > 0 ? sessionTitle.value.modelId : undefined,
+)
+
+async function onSessionTitleModelChange(value: number | undefined) {
+  const nextModelId = typeof value === 'number' && value > 0 ? value : 0
+  if (nextModelId === sessionTitle.value.modelId) return
+  const ok = await settings.saveSessionTitle({ modelId: nextModelId })
+  if (!ok) {
+    ElMessage.error(settings.sessionTitleError || '保存会话标题模型失败')
   }
 }
 </script>
@@ -347,6 +368,39 @@ async function onPromptPolishModelChange(value: number | undefined) {
               aria-label="选择提示词润色模型"
               data-test="prompt-polish-select"
               @change="onPromptPolishModelChange"
+            >
+              <el-option
+                v-for="opt in usableModelOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              />
+            </el-select>
+          </div>
+        </div>
+      </section>
+      <!-- Session Title Generation -->
+      <section v-if="showWriting" class="surface-card surface-card--rows" aria-labelledby="appearance-session-title">
+        <header class="surface-card-head">
+          <h2 id="appearance-session-title" class="surface-card-title">会话标题助手</h2>
+          <p class="surface-card-desc">选择模型后即自动开启：发送首条消息时由内置「会话标题助手」异步生成精简标题（32 字以内）</p>
+        </header>
+        <div class="setting-row">
+          <div class="setting-row-meta">
+            <div class="setting-row-title">标题生成模型</div>
+            <p class="surface-card-desc">未选择模型即视为未开启，仅截取用户原始输入作为标题</p>
+          </div>
+          <div class="setting-row-control">
+            <el-select
+              class="polish-assistant-select"
+              :model-value="sessionTitleModelValue"
+              :loading="modelsStore.loading || sessionTitleLoading"
+              :disabled="sessionTitleSaving"
+              clearable
+              placeholder="未选择模型（未开启）"
+              aria-label="选择会话标题生成模型"
+              data-test="session-title-select"
+              @change="onSessionTitleModelChange"
             >
               <el-option
                 v-for="opt in usableModelOptions"

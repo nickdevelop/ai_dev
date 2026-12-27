@@ -56,6 +56,22 @@ export function putPromptPolishSettings(
   return mutate<PromptPolishSettings>('PUT', '/settings/prompt-polish', settings)
 }
 
+// SessionTitleSettings configures the model used by the built-in session-title
+// assistant. Enabled state is derived solely from modelId > 0.
+export interface SessionTitleSettings {
+  modelId: number
+}
+
+export function getSessionTitleSettings(): Promise<SessionTitleSettings> {
+  return get<SessionTitleSettings>('/settings/session-title')
+}
+
+export function putSessionTitleSettings(
+  settings: SessionTitleSettings,
+): Promise<SessionTitleSettings> {
+  return mutate<SessionTitleSettings>('PUT', '/settings/session-title', settings)
+}
+
 // Agent management DTOs and calls. enabled gates new session creation; pathSource
 // is auto when the executable was found on PATH, manual when the operator set a
 // path, none when neither applies.

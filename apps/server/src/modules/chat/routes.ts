@@ -44,6 +44,7 @@ export function createChatRoutes(svc: PureChatService, piEngine: PiEngine): Hono
       groupId: typeof body.groupId === "number" ? body.groupId : Number(body.groupId) || 0,
       messages: body.messages,
       context: typeof body.context === "string" ? body.context : undefined,
+      attachedPrompts: Array.isArray(body.attachedPrompts) ? body.attachedPrompts : undefined,
     });
     if (!prepared.ok) {
       return apiError(c, prepared.status as 400 | 403, prepared.code, prepared.detail);

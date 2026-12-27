@@ -241,6 +241,12 @@ export function resetChatGroupPrompt(id: number): Promise<ChatGroup> {
   return mutate<ChatGroup>('POST', `/chat-groups/${id}/reset-prompt`, {})
 }
 
+export interface AttachedPolishPrompt {
+  kind?: 'role' | 'flow'
+  name?: string
+  content: string
+}
+
 export interface EphemeralChatMessage {
   role: ChatRole
   text: string
@@ -250,6 +256,7 @@ export interface EphemeralStreamHandlers {
   onDelta: (text: string) => void
   signal?: AbortSignal
   context?: string
+  attachedPrompts?: AttachedPolishPrompt[]
 }
 
 // streamEphemeralChat runs a stateless streaming completion against an
@@ -263,9 +270,13 @@ export async function streamEphemeralChat(
     groupId: number
     messages: EphemeralChatMessage[]
     context?: string
+    attachedPrompts?: AttachedPolishPrompt[]
   } = { groupId, messages }
   if (handlers.context && handlers.context.trim().length > 0) {
     payload.context = handlers.context.trim()
+  }
+  if (handlers.attachedPrompts && handlers.attachedPrompts.length > 0) {
+    payload.attachedPrompts = handlers.attachedPrompts
   }
   const response = await streamPost(
     '/chats/ephemeral/stream',

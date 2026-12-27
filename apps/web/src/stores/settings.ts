@@ -9,11 +9,13 @@ import {
   getAppearance,
   getQuickAssistantSettings,
   getPromptPolishSettings,
+  getSessionTitleSettings,
   getAgentGeneralSettings,
   listAgents,
   putAppearance,
   putQuickAssistantSettings,
   putPromptPolishSettings,
+  putSessionTitleSettings,
   putAgentGeneralSettings,
   setAgentEnabled,
   setAgentIdleTimeout,
@@ -28,6 +30,7 @@ import {
   type Appearance,
   type QuickAssistantSettings,
   type PromptPolishSettings,
+  type SessionTitleSettings,
 } from '../api/settings'
 import { describeApiError, UnauthorizedError } from '../api/client'
 import { applyAppearance, CACHE_KEY } from '../theme/apply'
@@ -56,6 +59,11 @@ export const useSettingsStore = defineStore('settings', {
     promptPolishLoading: false,
     promptPolishSaving: false,
     promptPolishError: '',
+    sessionTitle: { modelId: 0 } as SessionTitleSettings,
+    sessionTitleLoaded: false,
+    sessionTitleLoading: false,
+    sessionTitleSaving: false,
+    sessionTitleError: '',
     agents: [] as AgentDto[],
     agentsLoading: false,
     agentsError: '',
@@ -165,6 +173,38 @@ export const useSettingsStore = defineStore('settings', {
         return false
       } finally {
         this.promptPolishSaving = false
+      }
+    },
+
+    async loadSessionTitle() {
+      this.sessionTitleLoading = true
+      try {
+        const config = await getSessionTitleSettings()
+        this.sessionTitle = config
+        this.sessionTitleLoaded = true
+        this.sessionTitleError = ''
+      } catch (error) {
+        if (error instanceof UnauthorizedError) return
+        this.sessionTitleError = describeApiError(error)
+      } finally {
+        this.sessionTitleLoading = false
+      }
+    },
+
+    async saveSessionTitle(next: SessionTitleSettings): Promise<boolean> {
+      this.sessionTitleSaving = true
+      try {
+        const saved = await putSessionTitleSettings(next)
+        this.sessionTitle = saved
+        this.sessionTitleLoaded = true
+        this.sessionTitleError = ''
+        return true
+      } catch (error) {
+        if (error instanceof UnauthorizedError) return false
+        this.sessionTitleError = describeApiError(error)
+        return false
+      } finally {
+        this.sessionTitleSaving = false
       }
     },
 

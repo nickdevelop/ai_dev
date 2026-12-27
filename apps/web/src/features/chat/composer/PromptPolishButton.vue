@@ -2,13 +2,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ArrowDown, MagicStick, Promotion } from '@element-plus/icons-vue'
-import { streamEphemeralChat, type EphemeralChatMessage } from '../../../api/chats'
+import {
+  streamEphemeralChat,
+  type AttachedPolishPrompt,
+  type EphemeralChatMessage,
+} from '../../../api/chats'
 import { describeApiError } from '../../../api/client'
 import { useSettingsStore } from '../../../stores/settings'
 
 const props = defineProps<{
   draftText: string
   conversationContext?: string
+  attachedPrompts?: AttachedPolishPrompt[]
 }>()
 
 const emit = defineEmits<{
@@ -78,6 +83,10 @@ async function runStream(requestMessages: EphemeralChatMessage[]) {
     await streamEphemeralChat(0, requestMessages, {
       signal: abortController.signal,
       context: activeContext.value || undefined,
+      attachedPrompts:
+        props.attachedPrompts && props.attachedPrompts.length > 0
+          ? props.attachedPrompts
+          : undefined,
       onDelta: (delta) => {
         messages.value[assistantIndex].text += delta
         scrollToBottom()

@@ -133,6 +133,7 @@ export interface CreateSessionBody {
   worktreeId?: number
   title?: string
   message?: string
+  rawMessage?: string
   model?: string
   thinkingLevel?: string
   executionMode?: ExecutionMode

@@ -115,6 +115,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
 
   const sessions = new CodingSessionService(appDb, projects, agents, piEngine, interactions, bus, mcp);
   const chats = new PureChatService(appDb, models, piEngine, bus, memory);
+  sessions.setSessionTitleGenerator((rawMessage) => chats.generateSessionTitle(rawMessage));
   const flow = new FlowEngine(appDb, models, sessions, bus, options.fetcher);
   flow.reconcileOrphans();
   const groups = new GroupService(appDb, flow, sessions);

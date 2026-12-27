@@ -159,6 +159,11 @@ function getOrCreateSessionHandler(
         return
       }
 
+      if (eventType === 'session_updated') {
+        store.applySessionUpdated?.(sessionId, raw)
+        return
+      }
+
       if (env.id !== undefined && env.id > 0) {
         lastEventIds.set(sessionId, String(env.id))
       } else if (raw.sequence !== undefined && raw.sequence > 0) {

@@ -55,7 +55,7 @@ import ComposerAttachmentTags, {
   type AttachedSessionTag,
 } from './composer/ComposerAttachmentTags.vue'
 import PromptPolishButton from './composer/PromptPolishButton.vue'
-import { buildPolishConversationContext } from './composer/polishContext'
+import { buildAttachedPolishPrompts, buildPolishConversationContext } from './composer/polishContext'
 import { buildCodeCommentsMessage } from '../../shared/utils/codeCommentBlock'
 import {
   assembleComposerMessage,
@@ -633,6 +633,12 @@ const historyOlderError = computed(() => sessions.historyOlderError[props.sessio
 const logFollow = useBottomFollow(logScroll, logSignature)
 const polishConversationContext = computed(() =>
   buildPolishConversationContext(activeSession.value?.title, activeMessages.value),
+)
+const polishAttachedPrompts = computed(() =>
+  buildAttachedPolishPrompts(
+    allowRolePrompt.value ? attachedRolePrompt.value : null,
+    attachedFlowPrompt.value,
+  ),
 )
 
 async function loadOlderHistory() {
@@ -1330,6 +1336,7 @@ async function removeSession() {
                 <PromptPolishButton
                   :draft-text="messageText"
                   :conversation-context="polishConversationContext"
+                  :attached-prompts="polishAttachedPrompts"
                   @confirm="(text) => { messageText = text; textareaRef?.focus() }"
                 />
               </template>

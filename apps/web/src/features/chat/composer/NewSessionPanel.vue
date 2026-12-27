@@ -55,6 +55,7 @@ import ComposerImageTray from './ComposerImageTray.vue'
 import ChatComposerFrame from './ChatComposerFrame.vue'
 import ComposerCommentCards from './ComposerCommentCards.vue'
 import PromptPolishButton from './PromptPolishButton.vue'
+import { buildAttachedPolishPrompts } from './polishContext'
 import { useActivityPane } from '../pane/useActivityPane'
 import { useWorkspaceDockStore } from '../../../stores/workspaceDock'
 import { buildCodeCommentsMessage } from '../../../shared/utils/codeCommentBlock'
@@ -1063,6 +1064,7 @@ async function createSession() {
         ? { worktreeId: selectedWorktreeId.value }
         : {}),
       ...(finalMessage !== '' ? { message: finalMessage } : {}),
+      rawMessage: rawText,
       ...(withModel ? { model: wireModel } : {}),
       ...(withModel && effectiveThinking ? { thinkingLevel: effectiveThinking } : {}),
       ...(attachedImages.value.length > 0 ? { images: attachedImages.value } : {}),
@@ -1253,6 +1255,7 @@ async function createSession() {
           <template #bar-right>
             <PromptPolishButton
               :draft-text="messageText"
+              :attached-prompts="buildAttachedPolishPrompts(attachedRolePrompt, attachedFlowPrompt)"
               @confirm="(text) => { messageText = text; textareaRef?.focus() }"
             />
           </template>
