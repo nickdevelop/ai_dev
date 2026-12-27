@@ -1,12 +1,25 @@
 /* Shared typography for every .markdown-body surface: agent replies in chat,
-   flow messages and note previews. The code-block structure (copy button and
-   wrapper) lives in markdown-code.css. A surface that needs its own colors
-   (for example the dark code blocks in chat) overrides them in its scoped
-   styles, and must not copy the structural rules. */
+   flow messages and document previews. The code-block structure (header bar,
+   language label, copy button and wrapper) lives in markdown-code.css. Keep
+   typography rules centralised here so every Markdown surface stays consistent. */
+
+.markdown-body {
+  line-height: 1.68;
+  color: var(--color-text);
+  word-wrap: break-word;
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body > :last-child {
+  margin-bottom: 0;
+}
 
 .markdown-body p {
-  margin: 0 0 0.5rem;
-  line-height: 1.6;
+  margin: 0 0 0.75em;
+  line-height: 1.68;
 }
 
 .markdown-body p:last-child {
@@ -17,72 +30,102 @@
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4 {
-  margin: 0.75rem 0 0.35rem;
+  margin: 1.25em 0 0.45em;
   font-weight: 600;
   line-height: 1.35;
   color: var(--color-text);
 }
 
 .markdown-body h1 {
-  font-size: 1.15rem;
+  font-size: 1.35rem;
   border-bottom: 1px solid var(--color-border);
-  padding-bottom: 0.3rem;
+  padding-bottom: 0.3em;
 }
 
 .markdown-body h2 {
-  font-size: 1.05rem;
+  font-size: 1.18rem;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 0.25em;
 }
 
 .markdown-body h3 {
-  font-size: 0.95rem;
+  font-size: 1.05rem;
 }
 
 .markdown-body h4 {
-  font-size: 0.88rem;
+  font-size: 0.96rem;
+}
+
+.markdown-body strong {
+  font-weight: 600;
+  color: var(--color-text);
 }
 
 .markdown-body ul,
 .markdown-body ol {
-  margin: 0.25rem 0 0.5rem;
-  padding-left: 1.35rem;
+  margin: 0.35em 0 0.8em;
+  padding-left: 1.45em;
 }
 
 .markdown-body ul {
   list-style-type: disc;
 }
 
+.markdown-body ul ul {
+  list-style-type: circle;
+  margin: 0.25em 0;
+}
+
+.markdown-body ul ul ul {
+  list-style-type: square;
+}
+
 .markdown-body ol {
   list-style-type: decimal;
 }
 
+.markdown-body ol ol {
+  margin: 0.25em 0;
+}
+
 .markdown-body li {
-  margin-bottom: 0.2rem;
-  line-height: 1.5;
+  margin-bottom: 0.3em;
+  line-height: 1.65;
+}
+
+.markdown-body li:last-child {
+  margin-bottom: 0;
 }
 
 .markdown-body li > p {
-  margin-bottom: 0.2rem;
+  margin-bottom: 0.3em;
+}
+
+.markdown-body li input[type='checkbox'] {
+  margin-right: 0.4em;
+  vertical-align: middle;
+  accent-color: var(--color-primary);
 }
 
 .markdown-body code {
-  background: var(--color-surface-muted, rgba(125, 125, 125, 0.12));
-  border: 1px solid var(--color-border, rgba(125, 125, 125, 0.2));
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
-  padding: 0.1rem 0.35rem;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.85em;
+  padding: 0.12em 0.38em;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
   color: var(--color-text);
 }
 
 .markdown-body pre {
-  margin: 0.5rem 0;
-  padding: 0.75rem;
-  background-color: var(--color-surface-muted, #f8fafc);
-  border-radius: var(--radius, 6px);
-  border: 1px solid var(--color-border, #e3e6eb);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-size-12);
-  line-height: 1.45;
+  margin: 0.75em 0;
+  padding: 0.8rem 1rem;
+  background-color: var(--color-surface-muted);
+  border-radius: max(var(--radius), 6px);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  line-height: 1.55;
   overflow-x: auto;
   color: var(--color-text);
 }
@@ -97,25 +140,48 @@
 }
 
 .markdown-body blockquote {
-  margin: 0.5rem 0;
-  padding: 0.35rem 0.75rem;
-  border-left: 3px solid var(--color-primary);
-  background: var(--color-primary-soft, rgba(37, 99, 235, 0.05));
+  margin: 0.75em 0;
+  padding: 0.2em 0 0.2em 0.9em;
+  border-left: 3px solid var(--color-border-strong);
   color: var(--color-text-muted);
-  border-radius: 0 4px 4px 0;
+}
+
+.markdown-body blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body hr {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: 1.25em 0;
+}
+
+.markdown-body .table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  margin: 0.75em 0;
 }
 
 .markdown-body table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.5rem 0;
-  font-size: 0.85em;
+  margin: 0.75em 0;
+  font-size: 0.88em;
+  line-height: 1.55;
+}
+
+.markdown-body .table-wrapper table {
+  margin: 0;
 }
 
 .markdown-body th,
 .markdown-body td {
   border: 1px solid var(--color-border);
-  padding: 0.4rem 0.6rem;
+  padding: 0.45rem 0.75rem;
   text-align: left;
 }
 
@@ -128,4 +194,15 @@
   color: var(--color-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.markdown-body a:hover {
+  color: var(--color-primary-hover);
+}
+
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: max(var(--radius), 4px);
+  margin: 0.5em 0;
 }

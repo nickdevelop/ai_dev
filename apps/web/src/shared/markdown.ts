@@ -4,8 +4,19 @@
 // sends is stripped before it reaches v-html. Code blocks are wrapped with an
 // icon-only copy button floating in the top-right corner, and styled with syntax highlighting.
 import DOMPurify from 'dompurify'
-import { marked } from 'marked'
+import { marked, Renderer } from 'marked'
 import { highlightCode } from './highlight'
+
+const defaultRenderer = new Renderer()
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
 
 marked.use({
   gfm: true,
@@ -17,11 +28,15 @@ marked.use({
       // Extract first word from info string (e.g. "typescript" from "typescript {1-3}")
       const lang = rawLang.split(/\s+/)[0] || ''
       const highlighted = highlightCode(codeText, lang)
-      const langClass = lang ? `language-${DOMPurify.sanitize(lang)} hljs` : 'hljs'
+      const safeLangClass = lang.replace(/[^a-zA-Z0-9_+-]/g, '')
+      const langClass = safeLangClass ? `language-${safeLangClass} hljs` : 'hljs'
+      const displayLang = lang ? escapeHtmlAttr(lang) : 'text'
       const codeHtml = `<pre><code class="${langClass}">${highlighted}</code></pre>`
 
       return (
         '<div class="code-block-wrapper">' +
+        '<div class="code-block-header">' +
+        `<span class="code-block-lang">${displayLang}</span>` +
         '<button type="button" class="code-copy-btn" title="复制代码" aria-label="复制代码">' +
         '<svg class="code-copy-icon code-copy-icon-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
         '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>' +
@@ -31,9 +46,14 @@ marked.use({
         '<polyline points="20 6 9 17 4 12"></polyline>' +
         '</svg>' +
         '</button>' +
+        '</div>' +
         codeHtml +
         '</div>'
       )
+    },
+    table(token) {
+      const tableHtml = defaultRenderer.table.call(this, token)
+      return `<div class="table-wrapper">${tableHtml}</div>`
     },
   },
 })

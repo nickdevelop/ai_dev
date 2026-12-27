@@ -1,48 +1,62 @@
 /*
- * Code block wrapper and copy button emitted by shared/markdown.ts.
- * Floating icon-only button in the top-right corner without claiming an entire line.
+ * Code block wrapper, compact header bar, language label and copy button
+ * emitted by shared/markdown.ts.
  */
 .markdown-body .code-block-wrapper {
-  position: relative;
-  margin: 0.5rem 0;
+  margin: 0.75em 0;
+  border: 1px solid var(--color-border);
+  border-radius: max(var(--radius), 6px);
+  background: var(--color-surface-muted);
+  overflow: hidden;
+}
+
+.markdown-body .code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.55rem 0.3rem 0.85rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  user-select: none;
+}
+
+.markdown-body .code-block-lang {
+  font-family: var(--font-mono);
+  font-size: var(--text-size-12);
+  color: var(--color-text-muted);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
 }
 
 .markdown-body .code-block-wrapper pre {
   margin: 0;
   padding: 0.75rem 1rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 
 .markdown-body .code-copy-btn {
-  position: absolute;
-  top: 0.45rem;
-  right: 0.45rem;
-  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   color: var(--color-text-muted);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 4px;
   cursor: pointer;
-  opacity: 0.7;
-  transition: opacity 0.15s ease-in-out, background-color 0.15s ease-in-out, border-color 0.15s ease-in-out, color 0.15s ease-in-out;
+  transition: background-color 0.15s ease-in-out, border-color 0.15s ease-in-out, color 0.15s ease-in-out;
   user-select: none;
-}
-
-.markdown-body .code-block-wrapper:hover .code-copy-btn,
-.markdown-body .code-copy-btn:hover,
-.markdown-body .code-copy-btn:focus-visible {
-  opacity: 1;
 }
 
 .markdown-body .code-copy-btn:hover {
   background: var(--color-surface-muted);
   color: var(--color-text);
-  border-color: var(--color-border-strong, var(--color-primary));
+  border-color: var(--color-border);
 }
 
 .markdown-body .code-copy-btn:focus-visible {
@@ -51,8 +65,8 @@
 }
 
 .markdown-body .code-copy-btn .code-copy-icon {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
 }
 
@@ -61,10 +75,9 @@
 }
 
 .markdown-body .code-copy-btn.is-copied {
-  opacity: 1;
-  background: var(--color-success-soft, rgba(22, 163, 74, 0.1));
-  border-color: var(--color-success, #16a34a);
-  color: var(--color-success, #16a34a);
+  background: var(--color-success-soft);
+  border-color: var(--color-success);
+  color: var(--color-success);
 }
 
 .markdown-body .code-copy-btn.is-copied .code-copy-icon-idle {
@@ -73,5 +86,5 @@
 
 .markdown-body .code-copy-btn.is-copied .code-copy-icon-copied {
   display: inline-block;
-  color: var(--color-success, #16a34a);
+  color: var(--color-success);
 }
