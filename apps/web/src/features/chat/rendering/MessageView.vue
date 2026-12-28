@@ -241,7 +241,9 @@ const displayedBlocks = computed<log.RenderBlock[]>(() =>
 // Map each non-empty TurnChangeSet to the index of the last displayed block belonging to that turn.
 const turnChangesAfterBlockIdx = computed(() => {
   const result = new Map<number, TurnChangeSet[]>()
-  const changesList = (props.turnChanges ?? []).filter((c) => Array.isArray(c.files) && c.files.length > 0)
+  const changesList = (props.turnChanges ?? []).filter(
+    (c) => Array.isArray(c.files) && c.files.length > 0 && c.status !== 'running',
+  )
   if (changesList.length === 0 || displayedBlocks.value.length === 0) return result
 
   const blocks = displayedBlocks.value
@@ -264,6 +266,9 @@ const turnChangesAfterBlockIdx = computed(() => {
   const sorted = [...changesList].sort((a, b) => (a.userEventSeq ?? 0) - (b.userEventSeq ?? 0))
   for (let ci = 0; ci < sorted.length; ci += 1) {
     const change = sorted[ci]
+    const isLatestTurn = ci === sorted.length - 1
+    // Wait until the active turn fully finishes rendering in the UI before attaching its card.
+    if (props.running && isLatestTurn) continue
     let anchor = -1
     // 1. Prefer exact turnId match
     for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {

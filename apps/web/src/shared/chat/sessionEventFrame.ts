@@ -43,8 +43,16 @@ export interface StreamStore {
     usage?: MessageUsage,
     images?: ImageAttachment[],
     timestamp?: string,
+    turnId?: string,
   ) => void
-  appendThinking: (sessionId: string, text: string, final: boolean, sequence: number, durationMs?: number) => void
+  appendThinking: (
+    sessionId: string,
+    text: string,
+    final: boolean,
+    sequence: number,
+    durationMs?: number,
+    turnId?: string,
+  ) => void
   applyLifecycle: (sessionId: string, event: NormalizedEvent) => void
   applyTurnProgress?: (sessionId: string, progress: TurnProgress) => void
   applyTurnChanges?: (sessionId: string, changes: TurnChangeSet) => void
@@ -94,6 +102,7 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
       event.message.usage,
       event.message.images,
       event.timestamp,
+      event.turnId,
     )
     return
   }
@@ -105,7 +114,14 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
     if (thinking.final && store.recordPersistedEvent) {
       store.recordPersistedEvent(sessionId, event)
     }
-    store.appendThinking(sessionId, thinking.text ?? '', Boolean(thinking.final), event.sequence, thinking.durationMs)
+    store.appendThinking(
+      sessionId,
+      thinking.text ?? '',
+      Boolean(thinking.final),
+      event.sequence,
+      thinking.durationMs,
+      event.turnId,
+    )
     return
   }
   if (event.type === 'lifecycle') {

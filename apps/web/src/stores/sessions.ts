@@ -862,8 +862,10 @@ export const useSessionsStore = defineStore('sessions', {
       usage?: MessageUsage,
       images?: ImageAttachment[],
       timestamp?: string,
+      turnId?: string,
     ) {
       const list = this.ensureMessages(sessionId)
+      const resolvedTurnId = turnId || this.latestTurnIds[sessionId]
       const open = findOpenStreaming(list, 'message', role)
       if (open) {
         if (final) {
@@ -882,6 +884,8 @@ export const useSessionsStore = defineStore('sessions', {
         // block even when its text was already complete.
         if (final && usage) open.usage = usage
         if (timestamp && !open.timestamp) open.timestamp = timestamp
+        if (typeof sequence === 'number' && sequence > 0) open.sequence = sequence
+        if (resolvedTurnId && !open.turnId) open.turnId = resolvedTurnId
         return
       }
       // An empty event with no open block: a terminator whose block already
@@ -896,6 +900,8 @@ export const useSessionsStore = defineStore('sessions', {
         if (model) existing.model = model
         if (final && usage) existing.usage = usage
         if (timestamp && !existing.timestamp) existing.timestamp = timestamp
+        if (typeof sequence === 'number' && sequence > 0) existing.sequence = sequence
+        if (resolvedTurnId && !existing.turnId) existing.turnId = resolvedTurnId
         return
       }
       list.push({
@@ -906,6 +912,8 @@ export const useSessionsStore = defineStore('sessions', {
         images,
         streaming: !final,
         timestamp: timestamp || new Date().toISOString(),
+        sequence: typeof sequence === 'number' && sequence > 0 ? sequence : undefined,
+        turnId: resolvedTurnId || undefined,
         model,
         usage: final ? usage : undefined,
       })
@@ -913,14 +921,24 @@ export const useSessionsStore = defineStore('sessions', {
 
     // appendThinking adds settled reasoning to the log (non-typewriter by default,
     // merging into any still-open thinking block if legacy chunks arrive).
-    appendThinking(sessionId: string, text: string, final: boolean, sequence: number, durationMs?: number) {
+    appendThinking(
+      sessionId: string,
+      text: string,
+      final: boolean,
+      sequence: number,
+      durationMs?: number,
+      turnId?: string,
+    ) {
       const list = this.ensureMessages(sessionId)
+      const resolvedTurnId = turnId || this.latestTurnIds[sessionId]
       const open = findOpenStreaming(list, 'thinking')
       if (open) {
         if (final) {
           if (text !== '') open.text = text
           if (durationMs !== undefined) open.durationMs = durationMs
           open.streaming = false
+          if (typeof sequence === 'number' && sequence > 0) open.sequence = sequence
+          if (resolvedTurnId && !open.turnId) open.turnId = resolvedTurnId
           return
         }
         if (text !== '') open.text += text
@@ -934,6 +952,8 @@ export const useSessionsStore = defineStore('sessions', {
           text,
           durationMs,
           streaming: !final,
+          sequence: typeof sequence === 'number' && sequence > 0 ? sequence : undefined,
+          turnId: resolvedTurnId || undefined,
         }
         // If an assistant message has already started streaming for this step
         // while thinking arrived only upon settling, place the settled thinking

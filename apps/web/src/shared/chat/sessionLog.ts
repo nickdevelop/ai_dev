@@ -85,6 +85,7 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         streaming: false,
         timestamp: event.timestamp,
         sequence: event.sequence,
+        turnId: event.turnId,
         callId: event.toolCall.callId,
         name: event.toolCall.name,
         title: event.toolCall.title,
@@ -103,6 +104,7 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         streaming: false,
         timestamp: event.timestamp,
         sequence: event.sequence,
+        turnId: event.turnId,
         callId: event.toolResult.callId,
         name: event.toolResult.name,
         title: event.toolResult.title,
@@ -123,6 +125,7 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         streaming: false,
         timestamp: event.timestamp,
         sequence: event.sequence,
+        turnId: event.turnId,
       }
     default:
       return null
