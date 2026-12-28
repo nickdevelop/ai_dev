@@ -91,20 +91,33 @@ const emit = defineEmits<{
   'branch-changed': [branch: string]
 }>()
 
-const activeTab = ref<'changes' | 'all' | 'sub-sessions'>(
+const activeTab = ref<'files' | 'sub-sessions'>(
+  props.viewMode === 'full' && saved?.activeTab === 'sub-sessions' && props.sessionId
+    ? 'sub-sessions'
+    : 'files',
+)
+const showCommitView = ref<boolean>(
   props.viewMode === 'changes-only'
-    ? 'changes'
+    ? true
     : props.viewMode === 'files-only'
-      ? 'all'
-      : saved?.activeTab === 'sub-sessions' && !props.sessionId
-        ? 'all'
-        : (saved?.activeTab ?? 'all'),
+      ? false
+      : saved?.activeTab === 'changes'
+        ? true
+        : saved?.activeTab === 'all'
+          ? false
+          : (saved?.showCommitView ?? false),
+)
+const isNonGitRepo = ref(false)
+const isShowingChanges = computed(
+  () =>
+    activeTab.value !== 'sub-sessions' &&
+    (props.viewMode === 'changes-only' ||
+      (props.viewMode === 'full' && showCommitView.value && !isNonGitRepo.value)),
 )
 const childSessionCount = computed(() =>
   props.sessionId ? (dockStore.childSessionCounts[props.sessionId] ?? 0) : 0,
 )
 const changeViewMode = ref<'group' | 'tree'>(saved?.changeViewMode ?? 'group')
-const isNonGitRepo = ref(false)
 const loading = ref(false)
 const error = ref('')
 const treeNodes = ref<FileTreeNode[]>(restoredData ? copyOf(restoredData.treeNodes) : [])
@@ -208,8 +221,6 @@ const currentCommitMessage = computed(() => {
   return selectedCommitItem.value?.message || ''
 })
 
-const changesCount = computed(() => gitChanges.value.length)
-
 const displayChanges = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   if (!q) return gitChanges.value
@@ -287,6 +298,10 @@ async function refresh() {
     if (gitInfo !== null) {
       isNonGitRepo.value = gitInfo.isGit === false
       localBranch.value = gitInfo.branch || ''
+      if (isNonGitRepo.value && props.viewMode === 'full') {
+        showCommitView.value = false
+        selectedCommit.value = ''
+      }
     } else {
       isNonGitRepo.value = false
     }
@@ -423,6 +438,7 @@ watch(
 watch(
   () => ({
     activeTab: activeTab.value,
+    showCommitView: showCommitView.value,
     changeViewMode: changeViewMode.value,
     selectedCommit: selectedCommit.value,
     searchQuery: searchQuery.value,
@@ -455,6 +471,10 @@ async function silentRefreshChanges() {
     }
     if (gitInfo) {
       isNonGitRepo.value = !gitInfo.isGit
+      if (isNonGitRepo.value && props.viewMode === 'full') {
+        showCommitView.value = false
+        selectedCommit.value = ''
+      }
     }
   } catch {
     // Best-effort silent refresh on turn changes.
@@ -728,33 +748,14 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
           type="button"
           class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
           :class="[
-            activeTab === 'changes'
+            activeTab === 'files'
               ? 'is-active text-platform-accent bg-platform-surface font-semibold'
               : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
           ]"
-          @click="activeTab = 'changes'"
+          data-test="tab-files"
+          @click="activeTab = 'files'"
         >
-          变更
-          <el-tag
-            v-if="changesCount > 0"
-            type="primary"
-            disable-transitions
-            class="badge-count"
-          >
-            {{ changesCount }}
-          </el-tag>
-        </button>
-        <button
-          type="button"
-          class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-          :class="[
-            activeTab === 'all'
-              ? 'is-active text-platform-accent bg-platform-surface font-semibold'
-              : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
-          ]"
-          @click="activeTab = 'all'"
-        >
-          所有文件
+          文件
         </button>
         <button
           v-if="props.sessionId"
@@ -865,9 +866,21 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       </div>
 
       <div v-if="!(props.viewMode === 'changes-only' && isNonGitRepo)" class="flex items-center gap-1 shrink-0">
-        <!-- Upload file button in all tab -->
+        <!-- Toggle between file tree and git commit/changes view for Git repositories -->
+        <el-checkbox
+          v-if="props.viewMode === 'full' && !isNonGitRepo"
+          v-model="showCommitView"
+          size="small"
+          class="commit-view-checkbox shrink-0 mr-1"
+          data-test="toggle-commit-view-checkbox"
+          title="勾选查看 Git 提交记录与变更，取消勾选返回所有文件树"
+        >
+          提交记录
+        </el-checkbox>
+
+        <!-- Upload file button in file tree view -->
         <button
-          v-if="activeTab === 'all'"
+          v-if="!isShowingChanges"
           type="button"
           class="upload-btn inline-flex items-center justify-center w-6 h-6 rounded text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted transition-colors cursor-pointer"
           title="上传文件到工作区"
@@ -936,8 +949,8 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
     </div>
 
     <template v-else>
-    <!-- Changes Tab: Commit Selector -->
-    <div v-if="activeTab === 'changes'" class="commit-selector-box px-2 py-1.5 border-b border-platform-border bg-platform-surface-muted shrink-0">
+    <!-- Commit / Changes View: Commit Selector -->
+    <div v-if="isShowingChanges" class="commit-selector-box px-2 py-1.5 border-b border-platform-border bg-platform-surface-muted shrink-0">
       <div class="flex items-center gap-1.5 w-full">
         <SearchableSelect
           v-model="selectedCommit"
@@ -1088,7 +1101,7 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       </div>
 
       <!-- Changes view (Tree layout) -->
-      <div v-else-if="activeTab === 'changes'" class="changes-list flex flex-col gap-2">
+      <div v-else-if="isShowingChanges" class="changes-list flex flex-col gap-2">
         <div v-if="displayChanges.length === 0" class="state-message text-center py-6 text-xs text-platform-text-muted">
           {{ searchQuery ? '未找到匹配的变更文件' : selectedCommit ? '该提交无文件变更' : '工作区当前无变更' }}
         </div>
@@ -1303,9 +1316,9 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       </div>
     </div>
 
-    <!-- Bottom Git Commit Bar (visible in changes tab for working tree) -->
+    <!-- Bottom Git Commit Bar (visible in commit/changes view for working tree) -->
     <GitCommitBar
-      v-if="activeTab === 'changes' && !isHistoryCommit"
+      v-if="isShowingChanges && !isHistoryCommit"
       :project-id="props.projectId"
       :worktree-id="props.worktreeId"
       :staged-count="stagedItems.length"
@@ -1316,7 +1329,7 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
     />
     <!-- Bottom Git Commit detail bar end -->
     <GitCommitDetailBar
-      v-else-if="activeTab === 'changes' && isHistoryCommit"
+      v-else-if="isShowingChanges && isHistoryCommit"
       :commit="selectedCommitItem"
       @reset="selectedCommit = ''"
     />
@@ -1411,5 +1424,16 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
   padding: 0 5px;
   border-radius: var(--radius);
   line-height: 1.4;
+}
+
+.commit-view-checkbox {
+  height: 24px;
+  --el-checkbox-font-size: var(--text-size-12);
+  --el-checkbox-text-color: var(--color-text-muted);
+}
+
+.commit-view-checkbox :deep(.el-checkbox__label) {
+  padding-left: 5px;
+  line-height: 1;
 }
 </style>
