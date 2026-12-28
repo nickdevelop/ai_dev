@@ -35,6 +35,7 @@ import SessionActivityLog from './SessionActivityLog.vue'
 import EditToolBlock from './EditToolBlock.vue'
 import ToolOutput from './ToolOutput.vue'
 import TurnChangesCard from './TurnChangesCard.vue'
+import ShellCommandCard from './ShellCommandCard.vue'
 import ImagePreviewModal from './ImagePreviewModal.vue'
 import RunningIndicator from '../../../shared/components/RunningIndicator.vue'
 import {
@@ -691,6 +692,10 @@ async function copyMessage(entry: ChatEntry) {
 
           <template v-else-if="block.entry.kind === 'error'">
             <p class="agent-error" data-test="agent-error">{{ block.entry.text }}</p>
+          </template>
+
+          <template v-else-if="block.entry.kind === 'bash_execution'">
+            <ShellCommandCard :entry="block.entry" />
           </template>
 
           <template v-else-if="block.entry.kind === 'notice'">

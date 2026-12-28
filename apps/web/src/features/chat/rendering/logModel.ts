@@ -297,6 +297,7 @@ export function blocksForDisplay(blocks: RenderBlock[], display: string): Render
         (block.entry.kind === 'message' ||
           block.entry.kind === 'error' ||
           block.entry.kind === 'notice' ||
+          block.entry.kind === 'bash_execution' ||
           isQuestionCall(block.entry)),
     )
   }

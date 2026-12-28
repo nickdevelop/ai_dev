@@ -26,6 +26,7 @@ export interface StreamStore {
   sessionById: (sessionId: string) => AgentSession | null
   pushEntry: (sessionId: string, entry: ChatEntry) => void
   upsertToolEntry?: (sessionId: string, entry: ChatEntry) => void
+  applyBashExecution?: (sessionId: string, event: NormalizedEvent) => void
   recordPersistedEvent?: (sessionId: string, event: NormalizedEvent) => boolean
   setTurn: (sessionId: string, turn: AgentSession['turn']) => void
   settleStreaming: (sessionId: string) => void
@@ -139,6 +140,17 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
   if ((event.type as string) === 'turn_changes') {
     store.applyTurnChanges?.(sessionId, event as unknown as TurnChangeSet)
     return
+  }
+  if (event.type === 'bash_execution') {
+    if (!event.bashExecution) return
+    if (event.bashExecution.phase === 'ended' && store.recordPersistedEvent) {
+      const accepted = store.recordPersistedEvent(sessionId, event)
+      if (!accepted) return
+    }
+    if (store.applyBashExecution) {
+      store.applyBashExecution(sessionId, event)
+      return
+    }
   }
   if (event.type === 'tool_result' || event.type === 'error') {
     if (store.recordPersistedEvent) {

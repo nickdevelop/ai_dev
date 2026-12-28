@@ -12,6 +12,7 @@ import {
   continueProjectSession,
   createProjectSession,
   deleteProjectSession,
+  executeSessionBash,
   getSessionHistory,
   getSessionTurnsActivity,
   interruptProjectSession,
@@ -1258,6 +1259,111 @@ export const useSessionsStore = defineStore('sessions', {
         }
       }
       list.push(entry)
+    },
+
+    applyBashExecution(sessionId: string, event: NormalizedEvent) {
+      const b = event.bashExecution
+      if (!b) return
+      const list = this.ensureMessages(sessionId)
+      const existing = list.find((e) => e.kind === 'bash_execution' && e.id === b.id)
+      if (b.phase === 'started') {
+        if (existing) return
+        list.push({
+          id: b.id,
+          kind: 'bash_execution',
+          role: 'user',
+          text: '',
+          streaming: true,
+          timestamp: event.timestamp,
+          sequence: event.sequence,
+          command: b.command,
+          cwd: b.cwd,
+          exitCode: null,
+          cancelled: false,
+          truncated: false,
+          excludeFromContext: b.excludeFromContext,
+          durationMs: 0,
+        })
+        return
+      }
+      if (b.phase === 'delta') {
+        if (existing) {
+          existing.text += b.output
+          existing.streaming = true
+        } else {
+          list.push({
+            id: b.id,
+            kind: 'bash_execution',
+            role: 'user',
+            text: b.output,
+            streaming: true,
+            timestamp: event.timestamp,
+            sequence: event.sequence,
+            command: b.command,
+            cwd: b.cwd,
+            exitCode: null,
+            cancelled: false,
+            truncated: false,
+            excludeFromContext: b.excludeFromContext,
+            durationMs: 0,
+          })
+        }
+        return
+      }
+      // phase === 'ended'
+      if (existing) {
+        existing.text = b.output
+        existing.streaming = false
+        existing.sequence = event.sequence
+        existing.exitCode = b.exitCode
+        existing.cancelled = b.cancelled
+        existing.truncated = b.truncated
+        existing.fullOutputPath = b.fullOutputPath
+        existing.excludeFromContext = b.excludeFromContext
+        existing.durationMs = b.durationMs
+        existing.isError = b.exitCode !== null && b.exitCode !== 0
+      } else {
+        list.push({
+          id: b.id,
+          kind: 'bash_execution',
+          role: 'user',
+          text: b.output,
+          streaming: false,
+          timestamp: event.timestamp,
+          sequence: event.sequence,
+          command: b.command,
+          cwd: b.cwd,
+          exitCode: b.exitCode,
+          cancelled: b.cancelled,
+          truncated: b.truncated,
+          fullOutputPath: b.fullOutputPath,
+          excludeFromContext: b.excludeFromContext,
+          durationMs: b.durationMs,
+          isError: b.exitCode !== null && b.exitCode !== 0,
+        })
+      }
+    },
+
+    async runBashCommand(
+      projectId: number,
+      sessionId: string,
+      command: string,
+      excludeFromContext: boolean,
+    ) {
+      try {
+        const res = await executeSessionBash(projectId, sessionId, {
+          command,
+          excludeFromContext,
+        })
+        this.error = ''
+        this.errorCode = ''
+        return res
+      } catch (error) {
+        if (error instanceof UnauthorizedError) return null
+        this.error = describeApiError(error)
+        this.errorCode = ''
+        return null
+      }
     },
 
     // recordPersistedEvent stores a finalized normalized event in the session's

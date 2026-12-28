@@ -13,6 +13,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { type SendShortcut, shouldSubmitOnKeydown } from './sendShortcut'
 import { useComposerAutosize } from './useComposerAutosize'
+import type { ShellCommandMode } from '../../../shared/utils/promptBlock'
 
 const props = withDefaults(
   defineProps<{
@@ -41,6 +42,8 @@ const props = withDefaults(
     sendTest?: string
     /** 补全浮层优先取用按键（方向键 / Enter / Esc），返回 true 表示已被消费。 */
     interceptKeydown?: (event: KeyboardEvent) => boolean
+    /** Shell 命令模式标识：`!` 入上下文（context），`!!` 仅本地（local）。 */
+    shellMode?: ShellCommandMode
   }>(),
   {
     label: '发送消息',
@@ -53,6 +56,7 @@ const props = withDefaults(
     canSend: true,
     sendMenuOpen: false,
     showShortcutMenu: true,
+    shellMode: 'none',
   },
 )
 
@@ -75,6 +79,19 @@ const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const { sizeStyle, beginResize, resetHeight, measure } = useComposerAutosize(textareaEl, {
   minLines: () => props.minLines,
   maxLines: () => props.maxLines,
+})
+
+const sendButtonClass = computed(() => {
+  if (props.running) return 'stop-button'
+  if (props.shellMode === 'context') return 'shell-context-button'
+  if (props.shellMode === 'local') return 'shell-local-button'
+  return 'send-button'
+})
+const sendTriggerClass = computed(() => {
+  if (props.running) return 'stop-trigger'
+  if (props.shellMode === 'context') return 'shell-context-trigger'
+  if (props.shellMode === 'local') return 'shell-local-trigger'
+  return 'send-trigger'
 })
 
 const resolvedSendLabel = computed(() => props.sendLabel ?? (props.running ? '停止' : '发送'))
@@ -168,6 +185,11 @@ defineExpose({ focus, textarea: textareaEl })
 <template>
   <div
     class="composer-frame"
+    :class="{
+      'is-shell-context': shellMode === 'context',
+      'is-shell-local': shellMode === 'local',
+    }"
+    :data-shell-mode="shellMode"
     @dragover.prevent="onDragOver"
     @drop.prevent="onDrop"
   >
@@ -190,6 +212,10 @@ defineExpose({ focus, textarea: textareaEl })
       :id="inputId"
       ref="textareaEl"
       class="composer-textarea"
+      :class="{
+        'is-shell-context': shellMode === 'context',
+        'is-shell-local': shellMode === 'local',
+      }"
       :rows="minLines"
       :value="modelValue"
       :disabled="disabled"
@@ -216,7 +242,7 @@ defineExpose({ focus, textarea: textareaEl })
           <button
             type="button"
             class="composer-action send-main-btn"
-            :class="running ? 'stop-button' : 'send-button'"
+            :class="sendButtonClass"
             :disabled="!canSend"
             :title="resolvedSendTitle"
             :data-test="sendTest ?? 'composer-send-btn'"
@@ -228,7 +254,7 @@ defineExpose({ focus, textarea: textareaEl })
             v-if="showShortcutMenu"
             type="button"
             class="send-dropdown-trigger"
-            :class="[running ? 'stop-trigger' : 'send-trigger', { 'is-open': sendMenuOpen }]"
+            :class="[sendTriggerClass, { 'is-open': sendMenuOpen }]"
             data-test="send-shortcut-toggle"
             aria-label="选择发送快捷键"
             title="选择发送快捷键"
@@ -303,6 +329,39 @@ defineExpose({ focus, textarea: textareaEl })
 
 .composer-frame:focus-within {
   border-color: var(--color-accent);
+}
+
+.composer-frame.is-shell-context {
+  border-color: var(--color-warning-border);
+  border-left: 3px solid var(--color-warning);
+  background: var(--color-warning-soft);
+}
+
+.composer-frame.is-shell-context:focus-within {
+  border-color: var(--color-warning);
+}
+
+.composer-frame.is-shell-local {
+  border-color: var(--color-success-border);
+  border-left: 3px solid var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.composer-frame.is-shell-local:focus-within {
+  border-color: var(--color-success);
+}
+
+.composer-textarea.is-shell-context,
+.composer-textarea.is-shell-local {
+  font-family: var(--font-mono);
+}
+
+.composer-textarea.is-shell-context {
+  caret-color: var(--color-warning);
+}
+
+.composer-textarea.is-shell-local {
+  caret-color: var(--color-success);
 }
 
 .composer-resizer {
@@ -433,6 +492,28 @@ defineExpose({ focus, textarea: textareaEl })
   cursor: default;
 }
 
+.composer-action.shell-context-button {
+  background: var(--color-warning);
+  border-color: var(--color-warning);
+  color: var(--color-surface);
+}
+
+.composer-action.shell-context-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.composer-action.shell-local-button {
+  background: var(--color-success);
+  border-color: var(--color-success);
+  color: var(--color-surface);
+}
+
+.composer-action.shell-local-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .composer-action.stop-button {
   color: var(--color-danger);
   border-color: var(--color-danger-border);
@@ -457,6 +538,20 @@ defineExpose({ focus, textarea: textareaEl })
   border-color: var(--color-primary);
   color: var(--color-surface);
   border-left: 1px solid var(--color-primary-hover);
+}
+
+.send-dropdown-trigger.shell-context-trigger {
+  background: var(--color-warning);
+  border-color: var(--color-warning);
+  color: var(--color-surface);
+  border-left: 1px solid var(--color-warning-border);
+}
+
+.send-dropdown-trigger.shell-local-trigger {
+  background: var(--color-success);
+  border-color: var(--color-success);
+  color: var(--color-surface);
+  border-left: 1px solid var(--color-success-border);
 }
 
 .send-dropdown-trigger.stop-trigger {

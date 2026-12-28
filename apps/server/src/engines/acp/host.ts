@@ -20,6 +20,8 @@ export interface AcpRunRequest {
   backend: AcpBackendId;
   cwd: string;
   prompt: string;
+  /** Optional leading text blocks (e.g. deferred user shell commands). */
+  prependContextBlocks?: Array<{ type: "text"; text: string }>;
   images?: ImageAttachmentInput[];
   mcpServers?: Array<{ type: "http"; name: string; url: string; headers: Array<{ name: string; value: string }> }>;
   model?: string;
@@ -825,6 +827,13 @@ export class AcpSharedHost {
         const promptBlocks: Array<
           { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
         > = [];
+        if (req.prependContextBlocks && req.prependContextBlocks.length > 0) {
+          for (const block of req.prependContextBlocks) {
+            if (block.text) {
+              promptBlocks.push({ type: "text", text: block.text });
+            }
+          }
+        }
         if (req.prompt) {
           promptBlocks.push({ type: "text", text: req.prompt });
         }

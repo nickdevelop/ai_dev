@@ -13,7 +13,7 @@ export type StreamStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'er
 
 export interface ChatEntry {
   id: string
-  kind: 'message' | 'thinking' | 'tool_call' | 'tool_result' | 'error' | 'notice'
+  kind: 'message' | 'thinking' | 'tool_call' | 'tool_result' | 'error' | 'notice' | 'bash_execution'
   role: string
   text: string
   images?: ImageAttachment[]
@@ -33,4 +33,12 @@ export interface ChatEntry {
   input?: unknown
   isError?: boolean
   diff?: { file: string; patch?: string; additions: number; deletions: number }
+  /** Shell command fields (kind === 'bash_execution'). */
+  command?: string
+  cwd?: string
+  exitCode?: number | null
+  cancelled?: boolean
+  truncated?: boolean
+  fullOutputPath?: string
+  excludeFromContext?: boolean
 }

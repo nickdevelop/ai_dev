@@ -183,6 +183,7 @@ export type NormalizedEventType =
   | 'error'
   | 'turn'
   | 'interaction'
+  | 'bash_execution'
   | 'unknown'
 
 export interface MessagePayload {
@@ -291,6 +292,20 @@ export interface InteractionSnapshot {
   forms: FormInfo[]
 }
 
+export interface BashExecutionPayload {
+  id: string
+  command: string
+  cwd: string
+  output: string
+  exitCode: number | null
+  cancelled: boolean
+  truncated: boolean
+  fullOutputPath?: string
+  excludeFromContext: boolean
+  durationMs: number
+  phase: 'started' | 'delta' | 'ended'
+}
+
 export interface NormalizedEvent {
   instanceId: string
   sessionId?: string
@@ -310,6 +325,7 @@ export interface NormalizedEvent {
   error?: ErrorPayload
   turn?: TurnPayload
   interaction?: InteractionPayload
+  bashExecution?: BashExecutionPayload
   raw?: unknown
 }
 
@@ -535,6 +551,19 @@ export function discardPrewarmSession(projectId: number, draftId: string): Promi
   return mutate<{ ok: boolean }>(
     'DELETE',
     `/projects/${projectId}/sessions/prewarm/${encodeURIComponent(draftId)}`,
+  )
+}
+
+// POST /api/projects/{id}/sessions/{sessionId}/bash
+export function executeSessionBash(
+  projectId: number,
+  sessionId: string,
+  body: { command: string; excludeFromContext?: boolean },
+): Promise<{ id: string; status: 'running' }> {
+  return mutate<{ id: string; status: 'running' }>(
+    'POST',
+    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/bash`,
+    body,
   )
 }
 

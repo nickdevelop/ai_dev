@@ -115,6 +115,29 @@ export function entryFromEvent(sessionId: string, event: NormalizedEvent): ChatE
         isError: event.toolResult.isError,
         diff: firstChangedFile(event.toolResult.metadata),
       }
+    case 'bash_execution': {
+      const b = event.bashExecution
+      if (!b || b.phase === 'delta') return null
+      return {
+        id: b.id || nextEntryID(sessionId, event.sequence, 'bash_execution'),
+        kind: 'bash_execution',
+        role: 'user',
+        text: b.output ?? '',
+        streaming: b.phase === 'started',
+        timestamp: event.timestamp,
+        sequence: event.sequence,
+        turnId: event.turnId,
+        durationMs: b.durationMs,
+        command: b.command,
+        cwd: b.cwd,
+        exitCode: b.exitCode,
+        cancelled: b.cancelled,
+        truncated: b.truncated,
+        fullOutputPath: b.fullOutputPath,
+        excludeFromContext: b.excludeFromContext,
+        isError: b.exitCode !== null && b.exitCode !== 0,
+      }
+    }
     case 'error':
       if (!event.error) return null
       return {

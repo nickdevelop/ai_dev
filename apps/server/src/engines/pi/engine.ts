@@ -163,6 +163,49 @@ export class PiEngine {
     }
   }
 
+  /**
+   * Append a user-executed `!` / `!!` bash result directly into the SQLite-backed
+   * Pi SessionManager transcript without invoking the LLM.
+   */
+  recordBashExecution(
+    sessionId: string,
+    cwd: string,
+    entry: {
+      command: string;
+      output: string;
+      exitCode: number | null;
+      cancelled: boolean;
+      truncated: boolean;
+      fullOutputPath?: string;
+      fullOutputError?: string;
+      excludeFromContext?: boolean;
+      timestamp?: number;
+    },
+  ): void {
+    if (!this.sessionStore) return;
+    const savedEntries = this.sessionStore.loadEntries(sessionId);
+    const sessionManager = SessionManager.inMemory(
+      cwd,
+      undefined,
+      savedEntries.length > 0 ? savedEntries : undefined,
+    );
+    const initialEntryCount = getAllFileEntries(sessionManager).length;
+    sessionManager.appendMessage({
+      role: "bashExecution",
+      command: entry.command,
+      output: entry.output,
+      exitCode: entry.exitCode ?? undefined,
+      cancelled: entry.cancelled,
+      truncated: entry.truncated,
+      fullOutputPath: entry.fullOutputPath,
+      ...(entry.fullOutputError !== undefined ? { fullOutputError: entry.fullOutputError } : {}),
+      excludeFromContext: entry.excludeFromContext === true,
+      timestamp: entry.timestamp ?? Date.now(),
+    });
+    const allEntries = getAllFileEntries(sessionManager);
+    this.sessionStore.syncEntries(sessionId, allEntries, initialEntryCount);
+  }
+
   private resolveChatModelAndStream(selector?: number | string): {
     model: Model<any>;
     streamFn: StreamFn;

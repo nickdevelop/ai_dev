@@ -145,6 +145,34 @@ export function createProjectSessionsRoutes(
     }
   });
 
+  app.post("/:id/sessions/:sessionId/bash", async (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const body = await c.req.json<any>().catch(() => null);
+    if (!body || typeof body.command !== "string" || !body.command.trim()) {
+      return apiError(c, 400, "invalid_request", "command is required");
+    }
+    try {
+      const result = svc.startBashCommand(projectId, c.req.param("sessionId"), {
+        command: body.command,
+        excludeFromContext: body.excludeFromContext === true,
+      });
+      return c.json(result, 202);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "child_session_read_only") {
+        return apiError(c, 403, "child_session_read_only", "AI 员工子会话不允许执行命令");
+      }
+      if (msg === "session_busy") {
+        return apiError(c, 409, "session_busy", "当前会话有正在进行的回合或命令，请稍后再试");
+      }
+      if (msg === "invalid_request") {
+        return apiError(c, 400, "invalid_request", "command is required");
+      }
+      return apiError(c, 404, "not_found");
+    }
+  });
+
   app.post("/:id/sessions/:sessionId/stop", (c) => {
     const projectId = parseId(c.req.param("id"));
     if (!projectId) return apiError(c, 400, "invalid_id");

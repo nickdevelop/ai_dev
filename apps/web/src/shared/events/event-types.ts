@@ -18,6 +18,7 @@ export const BUS_EVENT_TYPES = [
   'turn_changes',
   'interactions',
   'interaction',
+  'bash_execution',
   'resync',
   'lifecycle',
   'status_change',

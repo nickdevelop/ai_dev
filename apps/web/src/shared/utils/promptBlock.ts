@@ -117,6 +117,28 @@ export function isSlashCommandInput(text: string): boolean {
   return text.trimStart().startsWith('/')
 }
 
+export type ShellCommandMode = 'none' | 'context' | 'local'
+
+export interface ShellCommandInput {
+  mode: 'context' | 'local'
+  command: string
+}
+
+/**
+ * Parses leading `!` (included in LLM context) or `!!` (local only, excluded
+ * from LLM context) shell command input from the composer text.
+ */
+export function parseShellCommandInput(text: string): ShellCommandInput | null {
+  const trimmed = text.trimStart()
+  if (trimmed.startsWith('!!')) {
+    return { mode: 'local', command: trimmed.slice(2).trimStart() }
+  }
+  if (trimmed.startsWith('!')) {
+    return { mode: 'context', command: trimmed.slice(1).trimStart() }
+  }
+  return null
+}
+
 /**
  * Builds the first user message for a session that selected a role or flow
  * prompt. The prompt block comes first; the user's own text follows after one

@@ -61,6 +61,7 @@ import {
   assembleComposerMessage,
   buildKnowledgeDocTags,
   isSlashCommandInput,
+  parseShellCommandInput,
 } from '../../shared/utils/promptBlock'
 import { usePromptsStore } from '../../stores/prompts'
 import type { CodeCommentCard } from '../files/types'
@@ -217,6 +218,8 @@ const attachedKnowledgeDocs = ref<AttachedKnowledgeDocTag[]>(
   Array.isArray(initialSessionDraft.attachedKnowledgeDocs) ? [...initialSessionDraft.attachedKnowledgeDocs] : [],
 )
 const isSlashMode = computed(() => isSlashCommandInput(messageText.value))
+const shellCommand = computed(() => parseShellCommandInput(messageText.value))
+const shellMode = computed(() => shellCommand.value?.mode ?? 'none')
 const allowRolePrompt = computed(
   () => !activeMessages.value.some((entry) => entry.kind === 'message' && entry.role === 'user'),
 )
@@ -311,9 +314,9 @@ function onSendMenuOpenChange(open: boolean) {
 
 const composerPlaceholder = computed(() => {
   if (sendShortcut.value === 'ctrl-enter') {
-    return '向 Agent 发送消息… (Ctrl+Enter 发送，Enter 换行，输入 / 使用命令，@ 引用)'
+    return '向 Agent 发送消息… (Ctrl+Enter 发送，Enter 换行，! 命令 / !! 本地命令，/ 斜杠，@ 引用)'
   }
-  return '向 Agent 发送消息… (Enter 发送，Shift+Enter 换行，输入 / 使用命令，@ 引用)'
+  return '向 Agent 发送消息… (Enter 发送，Shift+Enter 换行，! 命令 / !! 本地命令，/ 斜杠，@ 引用)'
 })
 
 const sendButtonTitle = computed(() => {
@@ -712,7 +715,12 @@ const unavailable = computed(
 // For a session whose backend runs a machine-level service, "disconnected" has one
 const unavailableMessage = computed(() => sessions.error || '会话当前不可用，请重试。')
 
-const composerLabel = computed(() => (isRunning.value && canInterrupt.value ? '停止' : '发送'))
+const composerLabel = computed(() => {
+  if (isRunning.value && canInterrupt.value) return '停止'
+  if (shellMode.value === 'context') return '执行'
+  if (shellMode.value === 'local') return '本地执行'
+  return '发送'
+})
 const composerDisabled = computed(() => {
   if (!activeSession.value || !interactEnabled.value) return true
   if (isRunning.value) return !canInterrupt.value || busy.value
@@ -968,6 +976,32 @@ function retryOpen() {
 
 async function send() {
   const session = activeSession.value
+  if (!session || composerDisabled.value) return
+
+  // Direct shell command (`!` / `!!`): bypass LLM completely.
+  if (shellCommand.value) {
+    const cmd = shellCommand.value.command.trim()
+    if (!cmd) return
+    sending.value = true
+    sendError.value = ''
+    const res = await sessions.runBashCommand(
+      props.projectId,
+      session.id,
+      cmd,
+      shellCommand.value.mode === 'local',
+    )
+    if (res) {
+      messageText.value = ''
+      draftsStore.clearSessionDraft(session.id)
+      await nextTick()
+      scrollToBottom(false)
+    } else {
+      sendError.value = sessions.error || '命令执行失败，请重试。'
+    }
+    sending.value = false
+    return
+  }
+
   const hasImages = attachedImages.value.length > 0
   const hasCards = commentCards.value.length > 0
   const hasAttachments =
@@ -976,7 +1010,7 @@ async function send() {
       attachedFlowPrompt.value !== null ||
       attachedSessions.value.length > 0 ||
       attachedKnowledgeDocs.value.length > 0)
-  if (!session || composerDisabled.value || (messageText.value.trim() === '' && !hasImages && !hasCards && !hasAttachments)) return
+  if (messageText.value.trim() === '' && !hasImages && !hasCards && !hasAttachments) return
   sending.value = true
   sendError.value = ''
   const rawModel = modelSelection.value && selectedModel.value !== '' ? selectedModel.value : undefined
@@ -1249,6 +1283,7 @@ async function removeSession() {
               :send-title="sendButtonTitle"
               :send-shortcut="sendShortcut"
               :send-menu-open="sendMenuOpen"
+              :shell-mode="shellMode"
               :intercept-keydown="dropdown.onKeydown"
               @update:send-menu-open="onSendMenuOpenChange"
               @set-shortcut="setShortcut"

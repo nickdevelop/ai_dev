@@ -13,6 +13,7 @@ import {
   type AppDb,
 } from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
+import { formatPendingBashForAcp, runSessionBashCommand } from "../../engines/bash.ts";
 import type { InteractionCoordinator } from "../../engines/elicitation.ts";
 import { normalizeImageAttachments, type NormalizedImageAttachment } from "../../engines/images.ts";
 import { AcpHostManager } from "../../engines/acp/host.ts";
@@ -101,6 +102,7 @@ export interface NormalizedEvent {
     | "error"
     | "turn"
     | "interaction"
+    | "bash_execution"
     | "unknown";
   replayed?: boolean;
   message?: {
@@ -141,6 +143,19 @@ export interface NormalizedEvent {
     phase: "requested" | "resolved";
     permission?: { id: string; sessionId: string; action: string; resources: string[]; message?: string };
     form?: { id: string; sessionId: string; title: string; fields?: unknown };
+  };
+  bashExecution?: {
+    id: string;
+    command: string;
+    cwd: string;
+    output: string;
+    exitCode: number | null;
+    cancelled: boolean;
+    truncated: boolean;
+    fullOutputPath?: string;
+    excludeFromContext: boolean;
+    durationMs: number;
+    phase: "started" | "delta" | "ended";
   };
 }
 
@@ -246,6 +261,7 @@ function parseModelString(
 
 export class CodingSessionService {
   private activeTurns = new Map<string, ActiveTurnState>();
+  private activeBash = new Map<string, { id: string; abort: AbortController }>();
   private eventListeners = new Map<string, Set<(event: NormalizedEvent) => void>>();
   private acpCommandOverride?: (backend: string) => { command: string; args: string[] } | undefined;
   private acpHosts: AcpHostManager;
@@ -1399,12 +1415,17 @@ export class CodingSessionService {
           systemPromptOverride && historyBefore.length === 0
             ? `${systemPromptOverride}\n\n【任务指令】\n${prompt}`
             : prompt;
+        const isSlash = prompt.trimStart().startsWith("/");
+        const pendingBashText = isSlash ? "" : this.collectPendingAcpBashContext(sessionRow.id);
         await this.acpHosts.runTurn({
           sessionId: sessionRow.id,
           nativeSessionId: boundNativeId,
           backend: sessionRow.backend,
           cwd,
           prompt: acpPrompt,
+          prependContextBlocks: pendingBashText
+            ? [{ type: "text", text: pendingBashText }]
+            : undefined,
           images: images.length > 0 ? images : undefined,
           mcpServers: this.mcp?.getAcpMcpServers(
             `http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`,
@@ -1754,6 +1775,220 @@ export class CodingSessionService {
     }
   }
 
+  /**
+   * Collect trailing contiguous user-executed `!` commands since the last
+   * completed LLM turn or `/` slash command (skipping `!!` and non-turn events).
+   * Used for zero-cursor deferred context injection into ACP backends.
+   */
+  private collectPendingAcpBashContext(sessionId: string): string {
+    const rows = this.appDb.db
+      .select({
+        type: sessionEvents.type,
+        payloadJson: sessionEvents.payloadJson,
+      })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.sessionId, sessionId))
+      .orderBy(desc(sessionEvents.sequence), desc(sessionEvents.id))
+      .limit(200)
+      .all();
+
+    const collected: Array<{
+      command: string;
+      cwd: string;
+      output: string;
+      exitCode: number | null;
+      cancelled: boolean;
+      truncated: boolean;
+      fullOutputPath?: string;
+    }> = [];
+
+    for (const row of rows) {
+      let ev: NormalizedEvent | null = null;
+      try {
+        ev = JSON.parse(row.payloadJson) as NormalizedEvent;
+      } catch {
+        continue;
+      }
+      if (!ev) continue;
+
+      if (ev.type === "bash_execution" && ev.bashExecution && ev.bashExecution.phase === "ended") {
+        if (!ev.bashExecution.excludeFromContext) {
+          collected.push({
+            command: ev.bashExecution.command,
+            cwd: ev.bashExecution.cwd,
+            output: ev.bashExecution.output,
+            exitCode: ev.bashExecution.exitCode,
+            cancelled: ev.bashExecution.cancelled,
+            truncated: ev.bashExecution.truncated,
+            fullOutputPath: ev.bashExecution.fullOutputPath,
+          });
+        }
+        continue;
+      }
+
+      if (ev.type === "message" && ev.message) {
+        // Stop at the last completed assistant reply (normal turn boundary).
+        if (ev.message.role === "assistant" && ev.message.final) {
+          break;
+        }
+        // Any prior slash command discards earlier `!` outputs (prevents stale
+        // logs from leaking across /compact, /clear, /new, etc.).
+        if (ev.message.role === "user" && ev.message.text.trimStart().startsWith("/")) {
+          break;
+        }
+      }
+    }
+
+    if (collected.length === 0) return "";
+    collected.reverse();
+    return formatPendingBashForAcp(collected);
+  }
+
+  /**
+   * Execute a user-triggered shell command (`!` / `!!`) directly in the session
+   * workspace without starting an LLM turn.
+   */
+  startBashCommand(
+    projectId: number,
+    sessionId: string,
+    body: { command: string; excludeFromContext?: boolean },
+  ): { id: string; status: "running" } {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!row) throw new Error("not_found");
+    if (row.sessionKind === "employee_child") {
+      throw new Error("child_session_read_only");
+    }
+    const command = body.command.trim();
+    if (!command) throw new Error("invalid_request");
+
+    // Prevent interleaving with an active turn or another bash command.
+    if (this.activeTurns.has(sessionId) || this.activeBash.has(sessionId)) {
+      throw new Error("session_busy");
+    }
+
+    const excludeFromContext = body.excludeFromContext === true;
+    const id = `bash_${randomUUID().slice(0, 10)}`;
+    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, row.worktreeId || undefined);
+    const abort = new AbortController();
+    this.activeBash.set(sessionId, { id, abort });
+
+    this.appendAndPublish(
+      row,
+      {
+        type: "bash_execution",
+        bashExecution: {
+          id,
+          command,
+          cwd,
+          output: "",
+          exitCode: null,
+          cancelled: false,
+          truncated: false,
+          excludeFromContext,
+          durationMs: 0,
+          phase: "started",
+        },
+      },
+      false,
+    );
+
+    void (async () => {
+      try {
+        const result = await runSessionBashCommand(command, cwd, {
+          signal: abort.signal,
+          onChunk: (chunk) => {
+            this.appendAndPublish(
+              row,
+              {
+                type: "bash_execution",
+                bashExecution: {
+                  id,
+                  command,
+                  cwd,
+                  output: chunk,
+                  exitCode: null,
+                  cancelled: false,
+                  truncated: false,
+                  excludeFromContext,
+                  durationMs: 0,
+                  phase: "delta",
+                },
+              },
+              false,
+            );
+          },
+        });
+
+        this.appendAndPublish(
+          row,
+          {
+            type: "bash_execution",
+            bashExecution: {
+              id,
+              command,
+              cwd,
+              output: result.output,
+              exitCode: result.exitCode,
+              cancelled: result.cancelled,
+              truncated: result.truncated,
+              fullOutputPath: result.fullOutputPath,
+              excludeFromContext,
+              durationMs: result.durationMs,
+              phase: "ended",
+            },
+          },
+          true,
+        );
+
+        if (row.backend === "builtin") {
+          this.piEngine.recordBashExecution(row.id, cwd, {
+            command,
+            output: result.output,
+            exitCode: result.exitCode,
+            cancelled: result.cancelled,
+            truncated: result.truncated,
+            fullOutputPath: result.fullOutputPath,
+            fullOutputError: result.fullOutputError,
+            excludeFromContext,
+            timestamp: Date.now(),
+          });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.appendAndPublish(
+          row,
+          {
+            type: "bash_execution",
+            bashExecution: {
+              id,
+              command,
+              cwd,
+              output: message,
+              exitCode: -1,
+              cancelled: abort.signal.aborted,
+              truncated: false,
+              excludeFromContext,
+              durationMs: 0,
+              phase: "ended",
+            },
+          },
+          true,
+        );
+      } finally {
+        const current = this.activeBash.get(sessionId);
+        if (current && current.id === id) {
+          this.activeBash.delete(sessionId);
+        }
+      }
+    })();
+
+    return { id, status: "running" };
+  }
+
   stopSession(projectId: number, sessionId: string, markStopped = true): AgentSessionDto | null {
     const row = this.appDb.db
       .select()
@@ -1766,6 +2001,11 @@ export class CodingSessionService {
     if (active) {
       active.abort.abort();
       this.activeTurns.delete(sessionId);
+    }
+    const activeBash = this.activeBash.get(sessionId);
+    if (activeBash) {
+      activeBash.abort.abort();
+      this.activeBash.delete(sessionId);
     }
     this.interactions.cancelSession(sessionId);
 
