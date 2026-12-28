@@ -376,6 +376,14 @@ async function copyMessage(entry: ChatEntry) {
         :aria-label="props.logLabel ?? '会话消息'"
       >
       <li v-for="(block, blockIdx) in displayedBlocks" :key="block.kind === 'entry' ? block.entry.id : block.id" class="chat-entry" :class="block.kind === 'step' ? 'kind-step' : `kind-${block.entry.kind}`">
+        <div
+          v-if="blockIdx > 0 && block.kind === 'entry' && block.entry.kind === 'message' && block.entry.role === 'user'"
+          class="turn-divider"
+          data-test="turn-divider"
+          aria-hidden="true"
+        >
+          <span class="turn-divider-mark"></span>
+        </div>
         <template v-if="block.kind === 'entry'">
           <template v-if="block.entry.kind === 'message'">
             <div class="bubble" :class="block.entry.role === 'user' ? 'bubble-user' : 'bubble-agent'" data-test="bubble">
@@ -958,23 +966,12 @@ async function copyMessage(entry: ChatEntry) {
           </details>
         </template>
 
-        <template
+        <TurnChangesCard
           v-for="tc in turnChangesAfterBlockIdx.get(blockIdx) ?? []"
           :key="`tc:${tc.turnId}`"
-        >
-          <TurnChangesCard
-            :changes="tc"
-            @review="(turnId, filePath) => emit('review-turn', turnId, filePath)"
-          />
-          <div
-            v-if="blockIdx < displayedBlocks.length - 1 || props.running"
-            class="turn-divider"
-            data-test="turn-divider"
-            aria-hidden="true"
-          >
-            <span class="turn-divider-mark"></span>
-          </div>
-        </template>
+          :changes="tc"
+          @review="(turnId, filePath) => emit('review-turn', turnId, filePath)"
+        />
       </li>
 
       <!-- Running indicator row when session turn is running -->
