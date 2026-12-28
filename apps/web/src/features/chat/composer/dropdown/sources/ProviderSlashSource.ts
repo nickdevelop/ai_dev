@@ -90,7 +90,7 @@ export class ProviderSlashSource implements DropdownSource {
 
         if (!commands) {
           try {
-            const resp = await listProjectCommands(projectId, worktreeId)
+            const resp = await listProjectCommands(projectId, worktreeId, backend || undefined)
             if (signal.aborted) return []
             commands = resp.commands || []
             this.cache.set(cacheKey, commands)
@@ -124,7 +124,7 @@ export class ProviderSlashSource implements DropdownSource {
           label: `/${cmd.name}`,
           detail,
           kind: 'command',
-          badge: '技能',
+          badge: cmd.name.startsWith('skill:') ? '技能' : '命令',
           replacement: `/${cmd.name} `,
         }
       })

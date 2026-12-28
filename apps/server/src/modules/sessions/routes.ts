@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { discoverSkills } from "../../engines/pi/skills.ts";
 import { apiError } from "../../infra/http.ts";
 import type { ProjectService } from "../projects/service.ts";
 import type { CodingSessionService } from "./service.ts";
@@ -54,7 +53,7 @@ export function createProjectSessionsRoutes(
     const body = await c.req.json<any>().catch(() => null);
     if (!body?.backend) return apiError(c, 400, "invalid_request");
     try {
-      return c.json(svc.prewarm(projectId, body));
+      return c.json(await svc.prewarm(projectId, body));
     } catch {
       return apiError(c, 404, "not_found");
     }
@@ -196,20 +195,12 @@ export function createProjectSessionsRoutes(
     return c.body(null, 204);
   });
 
-  app.get("/:id/sessions/:sessionId/commands", (c) => {
+  app.get("/:id/sessions/:sessionId/commands", async (c) => {
     const projectId = parseId(c.req.param("id"));
     if (!projectId) return apiError(c, 400, "invalid_id");
     try {
-      const sess = svc.getSession(projectId, c.req.param("sessionId"));
-      const root = projectSvc.resolveWorkspaceDir(projectId, sess?.worktreeId);
-      const skills = discoverSkills(root, projectSvc.getDataDir());
-      return c.json({
-        commands: skills.map((s) => ({
-          name: s.name,
-          description: s.description,
-          category: "prompt",
-        })),
-      });
+      const commands = await svc.listCommands(projectId, c.req.param("sessionId"));
+      return c.json({ commands });
     } catch {
       return c.json({ commands: [] });
     }

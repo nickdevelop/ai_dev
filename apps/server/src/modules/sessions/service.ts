@@ -18,7 +18,6 @@ import type { InteractionCoordinator } from "../../engines/elicitation.ts";
 import { normalizeImageAttachments, type NormalizedImageAttachment } from "../../engines/images.ts";
 import { AcpHostManager } from "../../engines/acp/host.ts";
 import type { PiEngine, PiHistoryMessage } from "../../engines/pi/engine.ts";
-import { discoverSkills } from "../../engines/pi/skills.ts";
 import {
   getBackendCapabilities,
   type AgentRegistryService,
@@ -2207,19 +2206,60 @@ export class CodingSessionService {
     return res.length > 0;
   }
 
-  prewarm(projectId: number, body: { backend: string; worktreeId?: number }) {
+  async listCommands(projectId: number, sessionId: string) {
+    const row = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.projectId, projectId), eq(sessions.id, sessionId)))
+      .get();
+    if (!row) return [];
+    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, row.worktreeId || undefined);
+    if (isAcpBackend(row.backend)) {
+      const boundNativeId = this.resolveBoundNativeSessionId(row);
+      if (!boundNativeId) return [];
+      const cfg = this.agentRegistry.getConfigRow(row.backend);
+      const override = this.acpCommandOverride?.(row.backend);
+      const idleTimeoutMs = Math.max(1, Number(cfg.idleTimeoutMinutes) || 10) * 60_000;
+      const isEmployeeChild = Boolean(row.parentSessionId);
+      const sessionMcpTags = isEmployeeChild
+        ? row.mcpTagsJson
+          ? parseMcpTagsJson(row.mcpTagsJson)
+          : []
+        : parseMcpTagsJson(row.mcpTagsJson);
+      return this.acpHosts.listSessionCommands({
+        sessionId: row.id,
+        nativeSessionId: boundNativeId,
+        backend: row.backend,
+        cwd,
+        mcpServers: this.mcp?.getAcpMcpServers(
+          `http://${process.env.HOST || "127.0.0.1"}:${process.env.PORT || "8080"}`,
+          {
+            sessionId: row.id,
+            projectId: row.projectId,
+            worktreeId: row.worktreeId || undefined,
+            mcpTags: sessionMcpTags,
+            isEmployeeChild,
+          },
+        ),
+        customPath: cfg.path || undefined,
+        commandOverride: override,
+        idleTimeoutMs,
+      });
+    }
+    return this.piEngine.listCommands(cwd);
+  }
+
+  async prewarm(projectId: number, body: { backend: string; worktreeId?: number }) {
     const root = this.projectSvc.resolveWorkspaceDir(projectId, body.worktreeId);
     const models = this.agentRegistry.listBackendModels(body.backend).models;
-    const skills = discoverSkills(root, this.appDb.dataDir);
+    const commands = isAcpBackend(body.backend)
+      ? []
+      : await this.piEngine.listCommands(root);
     return {
       supported: true,
       draftId: `draft_${randomUUID().slice(0, 10)}`,
       models,
-      commands: skills.map((s) => ({
-        name: s.name,
-        description: s.description,
-        category: "prompt" as const,
-      })),
+      commands,
       defaultModel: models.find((m) => m.enabled)?.id ?? models[0]?.id,
     };
   }

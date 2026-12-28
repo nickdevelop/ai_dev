@@ -154,6 +154,57 @@ function extractToolResultText(result: unknown): string {
   return JSON.stringify(result ?? "");
 }
 
+export interface PiSlashCommand {
+  name: string;
+  description: string;
+  category: "prompt";
+  argumentHint?: string;
+}
+
+/**
+ * Lists the slash commands exposed by the built-in Pi engine:
+ * only `compact` and native `skill:<name>` entries discovered via Pi's
+ * own `DefaultResourceLoader` (so names stay in sync with `_expandSkillCommand`).
+ */
+export async function listPiCommands(cwd: string, dataDir: string): Promise<PiSlashCommand[]> {
+  const commands: PiSlashCommand[] = [
+    {
+      name: "compact",
+      description: "手动压缩当前会话上下文",
+      category: "prompt",
+      argumentHint: "[压缩说明]",
+    },
+  ];
+  try {
+    const agentDir = join(dataDir, "pi-agent");
+    const settingsManager = SettingsManager.inMemory({});
+    const resourceLoader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      settingsManager,
+      noExtensions: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      additionalSkillPaths: [join(dataDir, "skills")],
+    });
+    await resourceLoader.reload();
+    const seen = new Set<string>(["compact"]);
+    for (const skill of resourceLoader.getSkills().skills) {
+      const name = `skill:${skill.name}`;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      commands.push({
+        name,
+        description: skill.description || "",
+        category: "prompt",
+      });
+    }
+  } catch {
+    // Keep `compact` available even if skill directory loading fails.
+  }
+  return commands;
+}
+
 export class PiEngine {
   private readonly sessionStore?: SqlitePiSessionStore;
 
@@ -161,6 +212,10 @@ export class PiEngine {
     if (options.appDb) {
       this.sessionStore = new SqlitePiSessionStore(options.appDb);
     }
+  }
+
+  async listCommands(cwd: string): Promise<PiSlashCommand[]> {
+    return listPiCommands(cwd, this.options.dataDir);
   }
 
   /**
@@ -645,6 +700,29 @@ export class PiEngine {
     });
 
     try {
+      const compactMatch = /^\/compact(?:\s+([\s\S]*))?$/.exec(req.prompt.trim());
+      if (compactMatch) {
+        const customInstructions = compactMatch[1]?.trim() || undefined;
+        const result = await session.compact(customInstructions);
+        const tokensBefore =
+          typeof result?.tokensBefore === "number" ? result.tokensBefore : undefined;
+        const summary = typeof result?.summary === "string" ? result.summary.trim() : "";
+        const lines: string[] = [
+          tokensBefore !== undefined
+            ? `已压缩会话上下文（压缩前约 ${tokensBefore} tokens）。`
+            : "已压缩会话上下文。",
+        ];
+        if (summary) {
+          lines.push("", summary);
+        }
+        fullText = lines.join("\n");
+        req.onEvent({ type: "message", text: fullText, final: true, model: messageModel });
+        return {
+          text: fullText,
+          reasoning: "",
+          thinkingLevel: selectedModel.reasoning ? actualThinkingLevel : undefined,
+        };
+      }
       const images = toEngineImageBlocks(req.images);
       await session.prompt(req.prompt, images.length > 0 ? { images } : undefined);
       flushThinking();

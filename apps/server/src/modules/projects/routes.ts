@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Hono } from "hono";
-import { discoverSkills } from "../../engines/pi/skills.ts";
+import { isAcpBackend } from "../../engines/acp/adapters.ts";
+import { listPiCommands } from "../../engines/pi/engine.ts";
 import { resolveSafeProjectPath, resolveSafeReadablePath } from "../../infra/fs-guard.ts";
 import { apiError } from "../../infra/http.ts";
 import { fileResponse } from "../../infra/runtime.ts";
@@ -91,20 +92,18 @@ export function createProjectRoutes(svc: ProjectService): Hono {
   // Compatibility: instances (cut module returns empty list safely)
   app.get("/:id/instances", (c) => c.json({ instances: [] }));
 
-  // Commands (platform-discovered skills for slash completion)
-  app.get("/:id/commands", (c) => {
+  // Commands (builtin Pi exposes compact + skill:<name>; ACP commands come from active sessions only)
+  app.get("/:id/commands", async (c) => {
     const id = parseId(c.req.param("id"));
     if (!id) return apiError(c, 400, "invalid_id");
+    const backend = c.req.query("backend")?.trim() || "";
+    if (backend && isAcpBackend(backend)) {
+      return c.json({ commands: [] });
+    }
     try {
       const root = svc.resolveWorkspaceDir(id, parseWorktreeId(c.req.query("worktreeId")));
-      const skills = discoverSkills(root, svc.getDataDir());
-      return c.json({
-        commands: skills.map((s) => ({
-          name: s.name,
-          description: s.description,
-          category: "prompt",
-        })),
-      });
+      const commands = await listPiCommands(root, svc.getDataDir());
+      return c.json({ commands });
     } catch {
       return c.json({ commands: [] });
     }

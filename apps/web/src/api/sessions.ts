@@ -581,9 +581,13 @@ export function listSessionCommands(
 export function listProjectCommands(
   projectId: number,
   worktreeId?: number,
+  backend?: string,
 ): Promise<SessionCommandsResponse> {
-  const query = worktreeId ? `?worktreeId=${worktreeId}` : ''
-  return get<SessionCommandsResponse>(`/projects/${projectId}/commands${query}`)
+  const params = new URLSearchParams()
+  if (worktreeId) params.set('worktreeId', String(worktreeId))
+  if (backend) params.set('backend', backend)
+  const qs = params.toString()
+  return get<SessionCommandsResponse>(`/projects/${projectId}/commands${qs ? `?${qs}` : ''}`)
 }
 
 export type ToolAction =

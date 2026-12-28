@@ -101,6 +101,13 @@ interface AcpActiveTurn {
   resolveDone: () => void;
 }
 
+export interface AcpAvailableCommand {
+  name: string;
+  description: string;
+  category: "prompt";
+  argumentHint?: string;
+}
+
 interface AcpSessionHandle {
   nativeSessionId: string;
   platformSessionId: string;
@@ -110,11 +117,49 @@ interface AcpSessionHandle {
   thoughtLevelConfigId?: string;
   suppressUpdates: boolean;
   activeTurn: AcpActiveTurn | null;
+  commands: AcpAvailableCommand[];
+  commandsReady: boolean;
+  commandsWaiters: Array<() => void>;
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const CANCEL_GRACE_MS = 5000;
 const MAX_STDERR_BYTES = 4096;
+const MAX_EARLY_COMMANDS = 64;
+const DEFAULT_COMMANDS_WAIT_MS = 250;
+
+/**
+ * Normalizes ACP `available_commands_update.availableCommands` items into
+ * platform slash command entries. Mirrors legacy Go `ConvertAvailableCommands`.
+ */
+export function convertAvailableCommands(raw: unknown): AcpAvailableCommand[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: AcpAvailableCommand[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const cmd = item as {
+      name?: unknown;
+      description?: unknown;
+      input?: { hint?: unknown; unstructured?: { hint?: unknown } } | null;
+    };
+    const name = typeof cmd.name === "string" ? cmd.name.trim() : "";
+    if (!name) continue;
+    const description = typeof cmd.description === "string" ? cmd.description.trim() : "";
+    const rawHint =
+      typeof cmd.input?.unstructured?.hint === "string"
+        ? cmd.input.unstructured.hint.trim()
+        : typeof cmd.input?.hint === "string"
+          ? cmd.input.hint.trim()
+          : "";
+    out.push({
+      name,
+      description,
+      category: "prompt",
+      ...(rawHint ? { argumentHint: rawHint } : {}),
+    });
+  }
+  return out;
+}
 
 function splitModelVariant(modelStr?: string): { modelId?: string; variant?: string } {
   if (!modelStr || !modelStr.trim()) return {};
@@ -189,6 +234,7 @@ export class AcpSharedHost {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimeoutMs: number;
   private sessions = new Map<string, AcpSessionHandle>();
+  private earlyCommands = new Map<string, AcpAvailableCommand[]>();
   private openLocks = new Map<string, Promise<unknown>>();
   private stderrReader: Promise<void> | null = null;
   private onClosed?: () => void;
@@ -276,8 +322,55 @@ export class AcpSharedHost {
     if (this.closed) return;
     this.closed = true;
     this.clearIdleTimer();
+    for (const handle of this.sessions.values()) {
+      for (const resolve of handle.commandsWaiters) resolve();
+      handle.commandsWaiters = [];
+    }
     this.sessions.clear();
+    this.earlyCommands.clear();
     this.onClosed?.();
+  }
+
+  private setHandleCommands(handle: AcpSessionHandle, cmds: AcpAvailableCommand[]): void {
+    handle.commands = cmds.map((c) => ({ ...c }));
+    handle.commandsReady = true;
+    if (handle.commandsWaiters.length > 0) {
+      const waiters = handle.commandsWaiters;
+      handle.commandsWaiters = [];
+      for (const resolve of waiters) resolve();
+    }
+  }
+
+  private applyEarlyCommands(handle: AcpSessionHandle): void {
+    const early = this.earlyCommands.get(handle.nativeSessionId);
+    if (early) {
+      this.earlyCommands.delete(handle.nativeSessionId);
+      this.setHandleCommands(handle, early);
+    }
+  }
+
+  private async waitHandleCommands(
+    handle: AcpSessionHandle,
+    waitMs: number = DEFAULT_COMMANDS_WAIT_MS,
+  ): Promise<AcpAvailableCommand[]> {
+    if (!handle.commandsReady && waitMs > 0) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = handle.commandsWaiters.indexOf(onReady);
+          if (idx !== -1) handle.commandsWaiters.splice(idx, 1);
+          resolve();
+        }, waitMs);
+        if (typeof timer === "object" && "unref" in timer) {
+          timer.unref();
+        }
+        const onReady = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        handle.commandsWaiters.push(onReady);
+      });
+    }
+    return handle.commands.map((c) => ({ ...c }));
   }
 
   async start(initialCwd: string): Promise<void> {
@@ -338,12 +431,25 @@ export class AcpSharedHost {
         update?: Record<string, unknown>;
       };
       const sessionId = typeof params?.sessionId === "string" ? params.sessionId : "";
-      const handle = sessionId ? this.sessions.get(sessionId) : undefined;
-      if (!handle || handle.suppressUpdates || !handle.activeTurn) return;
-
-      const update = params.update;
+      const update = params?.update;
       if (!update) return;
       const kind = String(update.sessionUpdate ?? "");
+      const handle = sessionId ? this.sessions.get(sessionId) : undefined;
+
+      // Capture available_commands_update regardless of suppressUpdates/activeTurn,
+      // because ACP agents typically push commands during session/new or session/load.
+      if (kind === "available_commands_update") {
+        const cmds = convertAvailableCommands(update.availableCommands);
+        if (handle) {
+          this.setHandleCommands(handle, cmds);
+        } else if (sessionId && this.earlyCommands.size < MAX_EARLY_COMMANDS) {
+          this.earlyCommands.set(sessionId, cmds);
+        }
+        return;
+      }
+
+      if (!handle || handle.suppressUpdates || !handle.activeTurn) return;
+
       const turn = handle.activeTurn;
 
       if (kind === "config_option_update") {
@@ -662,8 +768,12 @@ export class AcpSharedHost {
         platformSessionId: req.sessionId,
         suppressUpdates: true,
         activeTurn: null,
+        commands: [],
+        commandsReady: false,
+        commandsWaiters: [],
       };
       this.sessions.set(requestedNativeId, handle);
+      this.applyEarlyCommands(handle);
       try {
         const res = canLoad
           ? ((await conn.agent.request("session/load", {
@@ -706,8 +816,12 @@ export class AcpSharedHost {
       thoughtLevelConfigId: info.thoughtLevelConfigId,
       suppressUpdates: false,
       activeTurn: null,
+      commands: [],
+      commandsReady: false,
+      commandsWaiters: [],
     };
     this.sessions.set(nativeSessionId, handle);
+    this.applyEarlyCommands(handle);
     req.onSessionBound?.(nativeSessionId);
     return handle;
   }
@@ -743,6 +857,51 @@ export class AcpSharedHost {
     }
     handle.appliedModel = normalized;
     handle.activeModel = normalized;
+  }
+
+  async listSessionCommands(params: {
+    sessionId: string;
+    nativeSessionId: string;
+    cwd: string;
+    mcpServers?: AcpRunRequest["mcpServers"];
+    waitMs?: number;
+  }): Promise<AcpAvailableCommand[]> {
+    const requestedNativeId = params.nativeSessionId.trim();
+    if (!requestedNativeId || this.closed) return [];
+
+    const existing = this.sessions.get(requestedNativeId);
+    if (existing) {
+      return this.waitHandleCommands(existing, params.waitMs);
+    }
+
+    const initCaps = this.initRes?.agentCapabilities;
+    const canLoad = initCaps?.loadSession === true;
+    const canResume = initCaps?.sessionCapabilities?.resume != null;
+    if (!canLoad && !canResume) {
+      return [];
+    }
+
+    this.beginOp();
+    try {
+      const handle = await this.withSessionLock(params.sessionId, () =>
+        this.ensureSession({
+          sessionId: params.sessionId,
+          nativeSessionId: requestedNativeId,
+          backend: this.backend,
+          cwd: params.cwd,
+          prompt: "",
+          mcpServers: params.mcpServers,
+          signal: new AbortController().signal,
+          interactions: null as unknown as InteractionCoordinator,
+          onEvent: () => {},
+        }),
+      );
+      return await this.waitHandleCommands(handle, params.waitMs);
+    } catch {
+      return [];
+    } finally {
+      this.endOp();
+    }
   }
 
   async runTurn(req: AcpRunRequest): Promise<AcpRunResult> {
@@ -1063,6 +1222,42 @@ export class AcpHostManager {
   async runTurn(req: AcpRunRequest): Promise<AcpRunResult> {
     const host = await this.ensureHost(req);
     return host.runTurn(req);
+  }
+
+  async listSessionCommands(req: {
+    sessionId: string;
+    nativeSessionId?: string;
+    backend: AcpBackendId;
+    cwd: string;
+    mcpServers?: AcpRunRequest["mcpServers"];
+    customPath?: string;
+    commandOverride?: { command: string; args: string[] };
+    idleTimeoutMs?: number;
+    waitMs?: number;
+  }): Promise<AcpAvailableCommand[]> {
+    const nativeSessionId = req.nativeSessionId?.trim();
+    if (!nativeSessionId) return [];
+    const host = await this.ensureHost({
+      sessionId: req.sessionId,
+      nativeSessionId,
+      backend: req.backend,
+      cwd: req.cwd,
+      prompt: "",
+      mcpServers: req.mcpServers,
+      customPath: req.customPath,
+      commandOverride: req.commandOverride,
+      idleTimeoutMs: req.idleTimeoutMs,
+      signal: new AbortController().signal,
+      interactions: null as unknown as InteractionCoordinator,
+      onEvent: () => {},
+    });
+    return host.listSessionCommands({
+      sessionId: req.sessionId,
+      nativeSessionId,
+      cwd: req.cwd,
+      mcpServers: req.mcpServers,
+      waitMs: req.waitMs,
+    });
   }
 
   async closeSession(backend: AcpBackendId, nativeSessionId: string): Promise<void> {
