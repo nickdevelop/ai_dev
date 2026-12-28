@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Folder } from '@element-plus/icons-vue'
+import { Folder, Connection } from '@element-plus/icons-vue'
 import {
   deleteFile,
   getFileDownloadUrl,
@@ -30,6 +30,7 @@ import { buildChangeGroups, buildChangeTree, formatCommitDate } from './changeTr
 import FileTree from './FileTree.vue'
 import GitCommitBar from './GitCommitBar.vue'
 import GitCommitDetailBar from './GitCommitDetailBar.vue'
+import SubSessionsPanel from '../workspace/SubSessionsPanel.vue'
 import type {
   FileTreeNode,
   FileTreeMenuTarget,
@@ -90,12 +91,17 @@ const emit = defineEmits<{
   'branch-changed': [branch: string]
 }>()
 
-const activeTab = ref<'changes' | 'all'>(
+const activeTab = ref<'changes' | 'all' | 'sub-sessions'>(
   props.viewMode === 'changes-only'
     ? 'changes'
     : props.viewMode === 'files-only'
       ? 'all'
-      : (saved?.activeTab ?? 'all'),
+      : saved?.activeTab === 'sub-sessions' && !props.sessionId
+        ? 'all'
+        : (saved?.activeTab ?? 'all'),
+)
+const childSessionCount = computed(() =>
+  props.sessionId ? (dockStore.childSessionCounts[props.sessionId] ?? 0) : 0,
 )
 const changeViewMode = ref<'group' | 'tree'>(saved?.changeViewMode ?? 'group')
 const isNonGitRepo = ref(false)
@@ -712,45 +718,76 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       @change="onFilesSelected"
     />
 
-    <!-- Top header: Tabs + Path & Branch + Upload + Refresh -->
-    <div class="sidebar-header flex items-center justify-between p-2 border-b border-platform-border bg-platform-surface-muted shrink-0 gap-1.5 min-w-0">
+    <!-- Row 1: Pure tab bar (tab switching only) -->
+    <div
+      v-if="props.viewMode === 'full'"
+      class="sidebar-header flex items-center px-2 py-1.5 border-b border-platform-border bg-platform-surface-muted shrink-0 gap-1.5 min-w-0"
+    >
       <div class="sidebar-tabs flex items-center gap-1.5 min-w-0 flex-1">
-        <template v-if="props.viewMode === 'full'">
-          <button
-            type="button"
-            class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="[
-              activeTab === 'changes'
-                ? 'is-active text-platform-accent bg-platform-surface font-semibold'
-                : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
-            ]"
-            @click="activeTab = 'changes'"
+        <button
+          type="button"
+          class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+          :class="[
+            activeTab === 'changes'
+              ? 'is-active text-platform-accent bg-platform-surface font-semibold'
+              : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
+          ]"
+          @click="activeTab = 'changes'"
+        >
+          变更
+          <el-tag
+            v-if="changesCount > 0"
+            type="primary"
+            disable-transitions
+            class="badge-count"
           >
-            变更
-            <el-tag
-              v-if="changesCount > 0"
-              type="primary"
-              disable-transitions
-              class="badge-count"
-            >
-              {{ changesCount }}
-            </el-tag>
-          </button>
-          <button
-            type="button"
-            class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="[
-              activeTab === 'all'
-                ? 'is-active text-platform-accent bg-platform-surface font-semibold'
-                : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
-            ]"
-            @click="activeTab = 'all'"
+            {{ changesCount }}
+          </el-tag>
+        </button>
+        <button
+          type="button"
+          class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+          :class="[
+            activeTab === 'all'
+              ? 'is-active text-platform-accent bg-platform-surface font-semibold'
+              : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
+          ]"
+          @click="activeTab = 'all'"
+        >
+          所有文件
+        </button>
+        <button
+          v-if="props.sessionId"
+          type="button"
+          class="sidebar-tab inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+          :class="[
+            activeTab === 'sub-sessions'
+              ? 'is-active text-platform-accent bg-platform-surface font-semibold'
+              : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
+          ]"
+          title="子会话（已召唤的 AI 员工清单与只读对话详情）"
+          data-test="tab-sub-sessions"
+          @click="activeTab = 'sub-sessions'"
+        >
+          <el-icon :size="12"><Connection /></el-icon>
+          <span>子会话</span>
+          <span
+            v-if="childSessionCount > 0"
+            class="sub-tab-badge font-mono"
           >
-            所有文件
-          </button>
-        </template>
+            {{ childSessionCount }}
+          </span>
+        </button>
+      </div>
+    </div>
 
-        <!-- 项目路径：在所有文件选项右侧显示，显示全，位置不够显示...，移除复制按钮 -->
+    <!-- Row 2: Tab context info & actions (Path + Terminal + Branch + Upload + Refresh) -->
+    <div
+      v-if="activeTab !== 'sub-sessions'"
+      class="sidebar-info-bar flex items-center justify-between px-2 py-1.5 border-b border-platform-border bg-platform-surface-muted shrink-0 gap-1.5 min-w-0"
+    >
+      <div class="flex items-center gap-1.5 min-w-0 flex-1">
+        <!-- 项目路径：显示全，位置不够显示...，移除复制按钮 -->
         <span
           v-if="workspaceDir"
           class="workdir-path text-2xs font-mono text-platform-text-muted truncate min-w-0"
@@ -782,7 +819,7 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
           </svg>
         </button>
 
-        <!-- 当前分支：在所有文件选项右侧显示，纯只读 label 标识当前分支，不允许选择切换 -->
+        <!-- 当前分支：纯只读 label 标识当前分支，不允许选择切换 -->
         <span
           v-if="effectiveBranch"
           class="branch-chip inline-flex items-center gap-1 h-6 px-2 rounded text-xs font-mono font-medium text-platform-text bg-platform-surface border border-platform-border shrink-0 max-w-[12.5rem] select-none"
@@ -828,8 +865,7 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       </div>
 
       <div v-if="!(props.viewMode === 'changes-only' && isNonGitRepo)" class="flex items-center gap-1 shrink-0">
-
-        <!-- Upload file button in all tab or general -->
+        <!-- Upload file button in all tab -->
         <button
           v-if="activeTab === 'all'"
           type="button"
@@ -873,9 +909,21 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       </div>
     </div>
 
+    <!-- Sub-sessions sub-tab view (Read-only summoned AI employees & child sessions) -->
+    <div
+      v-if="activeTab === 'sub-sessions' && props.sessionId"
+      class="sub-sessions-container flex-1 min-h-0 flex flex-col overflow-hidden"
+      data-test="workspace-sub-sessions-pane"
+    >
+      <SubSessionsPanel
+        :project-id="props.projectId"
+        :session-id="props.sessionId"
+      />
+    </div>
+
     <!-- Non-Git project in changes-only mode: keep header path visible, show empty state in body -->
     <div
-      v-if="props.viewMode === 'changes-only' && isNonGitRepo"
+      v-else-if="props.viewMode === 'changes-only' && isNonGitRepo"
       class="non-git-empty flex-1 min-h-0 flex items-center justify-center p-4 text-center"
       data-test="non-git-empty"
     >
@@ -1354,3 +1402,14 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.sub-tab-badge {
+  font-size: var(--text-size-11);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  padding: 0 5px;
+  border-radius: var(--radius);
+  line-height: 1.4;
+}
+</style>

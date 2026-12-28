@@ -26,7 +26,6 @@ export interface WorkspaceScope {
 }
 
 export const FILE_TREE_TAB_KEY = '__filetree__'
-export const SUB_SESSIONS_TAB_KEY = '__sub_sessions__'
 const ACTIVITY_STORAGE_KEY = 'dev-platform-activity-pane-v1'
 const PREVIEW_WIDTH_STORAGE_KEY = 'dev-platform-preview-width-v1'
 const DEFAULT_PREVIEW_WIDTH = 540
@@ -95,7 +94,7 @@ export const useWorkspaceDockStore = defineStore('workspaceDock', {
     },
 
     currentTab(state): WorkspaceFileTab | undefined {
-      if (state.activeTabKey === FILE_TREE_TAB_KEY || state.activeTabKey === SUB_SESSIONS_TAB_KEY) return undefined
+      if (state.activeTabKey === FILE_TREE_TAB_KEY) return undefined
       return state.openTabs.find((t) => t.key === state.activeTabKey)
     },
 

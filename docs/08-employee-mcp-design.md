@@ -174,8 +174,8 @@ sequenceDiagram
 2. **新建会话面板（`NewSessionPanel.vue`）**
    - 在上下文选择栏新增轻量多标签选择器（`MCP 标签`），选项来自 `GET /api/mcp/tags`。
    - **默认不勾选任何标签，且不读取/写入本地偏好**；每次创建与重置时均清空为 `[]`。
-3. **右侧工作空间（`WorkspaceDockPanel.vue`）**
-   - 在标签栏新增常驻 Tab「**子会话**」（与「工作空间」Tab 并列，显示当前会话的子会话数量徽标）。
+3. **右侧工作空间（`FileSidebar.vue` / `WorkspaceDockPanel.vue`）**
+   - 在「工作空间」面板内部的子标签栏（与「变更」「所有文件」并列）提供子标签「**子会话**」（不再作为文件编辑区顶部固定标签，显示当前会话的子会话数量徽标；仅在会话上下文且 `viewMode === 'full'` 时显示）。
    - 面板内容分为两层（点击可进入只读详情并一键返回）：
      - **顶部：已召唤的员工清单**（员工名称、工具名、后端/模型、调用次数、运行中状态指示）。点击某位员工可筛选其对应的子会话，再次点击取消筛选。
      - **列表：子会话列表**（工具名、员工名、状态、首条任务摘要、更新时间）。
@@ -197,7 +197,7 @@ sequenceDiagram
    - 更新 `apps/web/src/api/mcp.ts`、`api/sessions.ts`、`stores/mcp.ts`、`stores/sessions.ts`、`stores/workspaceDock.ts`；
    - 新增 `EmployeeMcpToolDialog.vue` 并升级 `McpToolEditDialog.vue`、`McpToolList.vue`、`McpSettingsView.vue`；
    - 在 `NewSessionPanel.vue` 加入不记住偏好的多标签选择器；
-   - 新增 `SubSessionsPanel.vue` 并挂载到 `WorkspaceDockPanel.vue`。
+   - 新增 `SubSessionsPanel.vue` 并作为子标签挂载到 `FileSidebar.vue`（「工作空间」面板内）。
 5. **文档与验证**：
    - 更新 `docs/04-api.md`、`docs/README.md`；
    - 在 `apps/server/tests/v2_aligned.test.ts` 新增端到端测试，覆盖：定制员工工具 CRUD、多标签过滤、新建/追问子会话、归属校验、硬性防套娃、禁止人工追问、`/mcp` 作用域凭证鉴权、已召唤员工清单聚合；

@@ -11,7 +11,7 @@ import { defineStore } from 'pinia'
 import type { FileTreeNode, GitCommitItem, GitStatusItem } from '../shared/types/files'
 
 export interface FileTreeSnapshot {
-  activeTab: 'changes' | 'all'
+  activeTab: 'changes' | 'all' | 'sub-sessions'
   changeViewMode?: 'group' | 'tree'
   searchQuery: string
   selectedCommit: string
