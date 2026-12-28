@@ -31,7 +31,9 @@ import FileTree from './FileTree.vue'
 import GitCommitBar from './GitCommitBar.vue'
 import GitCommitDetailBar from './GitCommitDetailBar.vue'
 import SubSessionsPanel from '../workspace/SubSessionsPanel.vue'
+import TurnReviewPanel from './TurnReviewPanel.vue'
 import type {
+  CodeCommentCard,
   FileTreeNode,
   FileTreeMenuTarget,
   GitCommitItem,
@@ -89,12 +91,35 @@ const emit = defineEmits<{
   select: [path: string, options?: { mode?: 'view' | 'diff'; commitRef?: string; commitMessage?: string }]
   dragstart: [event: DragEvent, path: string]
   'branch-changed': [branch: string]
+  'add-comment': [card: CodeCommentCard]
 }>()
 
-const activeTab = ref<'files' | 'sub-sessions'>(
+const activeTab = ref<'files' | 'sub-sessions' | 'review'>(
   props.viewMode === 'full' && saved?.activeTab === 'sub-sessions' && props.sessionId
     ? 'sub-sessions'
-    : 'files',
+    : props.viewMode === 'full' && saved?.activeTab === 'review' && dockStore.activeReview
+      ? 'review'
+      : 'files',
+)
+
+watch(
+  () => dockStore.activeReview?.openSeq,
+  (seq) => {
+    if (props.viewMode !== 'full') return
+    if (seq && dockStore.activeReview) {
+      activeTab.value = 'review'
+    }
+  },
+)
+
+watch(
+  () => dockStore.activeReview,
+  (review) => {
+    if (props.viewMode !== 'full') return
+    if (!review && activeTab.value === 'review') {
+      activeTab.value = 'files'
+    }
+  },
 )
 const showCommitView = ref<boolean>(
   props.viewMode === 'changes-only'
@@ -111,6 +136,7 @@ const isNonGitRepo = ref(false)
 const isShowingChanges = computed(
   () =>
     activeTab.value !== 'sub-sessions' &&
+    activeTab.value !== 'review' &&
     (props.viewMode === 'changes-only' ||
       (props.viewMode === 'full' && showCommitView.value && !isNonGitRepo.value)),
 )
@@ -779,12 +805,43 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
             {{ childSessionCount }}
           </span>
         </button>
+
+        <!-- Non-pinned Review tab (shown when activeReview is open) -->
+        <div
+          v-if="dockStore.activeReview"
+          class="sidebar-tab sidebar-tab-closable inline-flex items-center gap-1 px-2 h-6 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+          :class="[
+            activeTab === 'review'
+              ? 'is-active text-platform-accent bg-platform-surface font-semibold'
+              : 'text-platform-text-muted hover:text-platform-text hover:bg-platform-surface-muted',
+          ]"
+          role="tab"
+          :aria-selected="activeTab === 'review'"
+          title="本轮变更 Review"
+          data-test="tab-turn-review"
+          @click="activeTab = 'review'"
+        >
+          <span>Review</span>
+          <button
+            type="button"
+            class="sidebar-tab-close inline-flex items-center justify-center w-3.5 h-3.5 rounded text-platform-text-muted hover:text-platform-text cursor-pointer"
+            title="关闭 Review 标签"
+            aria-label="关闭 Review 标签"
+            data-test="close-turn-review-tab"
+            @click.stop="dockStore.closeTurnReview()"
+          >
+            <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="3" y1="3" x2="13" y2="13" />
+              <line x1="13" y1="3" x2="3" y2="13" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- Row 2: Tab context info & actions (Path + Terminal + Branch + Upload + Refresh) -->
     <div
-      v-if="activeTab !== 'sub-sessions'"
+      v-if="activeTab !== 'sub-sessions' && activeTab !== 'review'"
       class="sidebar-info-bar flex items-center justify-between px-2 py-1.5 border-b border-platform-border bg-platform-surface-muted shrink-0 gap-1.5 min-w-0"
     >
       <div class="flex items-center gap-1.5 min-w-0 flex-1">
@@ -922,7 +979,27 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       </div>
     </div>
 
+    <!-- Turn Review sub-tab view (kept alive while open so cached diffs survive tab switches) -->
+    <div
+      v-if="props.viewMode === 'full' && dockStore.activeReview"
+      v-show="activeTab === 'review'"
+      class="turn-review-container flex-1 min-h-0 flex flex-col overflow-hidden"
+      data-test="turn-review-container"
+    >
+      <TurnReviewPanel
+        :project-id="dockStore.activeReview.projectId"
+        :worktree-id="dockStore.activeReview.worktreeId"
+        :session-id="dockStore.activeReview.sessionId"
+        :turn-id="dockStore.activeReview.turnId"
+        :active-path="dockStore.activeReview.activePath"
+        :open-seq="dockStore.activeReview.openSeq"
+        @select-path="(p) => dockStore.setActiveReviewPath(p)"
+        @add-comment="emit('add-comment', $event)"
+      />
+    </div>
+
     <!-- Sub-sessions sub-tab view (Read-only summoned AI employees & child sessions) -->
+    <template v-if="activeTab !== 'review'">
     <div
       v-if="activeTab === 'sub-sessions' && props.sessionId"
       class="sub-sessions-container flex-1 min-h-0 flex flex-col overflow-hidden"
@@ -1334,6 +1411,7 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
       @reset="selectedCommit = ''"
     />
     </template>
+    </template>
 
     <!-- File actions, opened where the user right-clicked a tree row -->
     <ContextMenu :anchor="treeMenu" :items="treeMenuItems" @close="treeMenu = null" />
@@ -1424,6 +1502,16 @@ const treeMenuItems = computed<ContextMenuItem[]>(() => {
   padding: 0 5px;
   border-radius: var(--radius);
   line-height: 1.4;
+}
+
+.sidebar-tab-close {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+.sidebar-tab-close:hover {
+  background: var(--color-border);
 }
 
 .commit-view-checkbox {

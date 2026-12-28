@@ -70,7 +70,7 @@ function fileStatusChar(status: string): string {
         type="button"
         class="tcc-review-btn"
         data-test="turn-review-btn"
-        @click="emit('review', props.changes.turnId, files[0]?.path)"
+        @click="emit('review', props.changes.turnId)"
       >
         Review
       </button>

@@ -5,13 +5,11 @@ import { Folder, FullScreen, Plus, ScaleToOriginal } from '@element-plus/icons-v
 import {
   useWorkspaceDockStore,
   FILE_TREE_TAB_KEY,
-  TURN_REVIEW_TAB_KEY,
   MIN_PREVIEW_WIDTH,
 } from '../../stores/workspaceDock'
 import { useProjectsStore } from '../../stores/projects'
 import { useWorktreesStore } from '../../stores/worktrees'
 import { FileBreadcrumbBar, FileSidebar, FileViewer } from '../files'
-import TurnReviewPanel from '../files/TurnReviewPanel.vue'
 import type { CodeCommentCard } from '../files/types'
 import QuickFileSearchDialog from '../../shared/components/quick-search/QuickFileSearchDialog.vue'
 import WorkbenchTabStrip from '../../shared/components/WorkbenchTabStrip.vue'
@@ -204,35 +202,6 @@ const currentDirectory = computed(() => {
           </button>
         </div>
 
-        <!-- Turn Review Tab (shown when activeReview is open) -->
-        <div
-          v-if="dockStore.activeReview"
-          class="wb-tab dock-tab turn-review-tab"
-          :class="{ 'is-active': dockStore.activeTabKey === TURN_REVIEW_TAB_KEY }"
-          role="tab"
-          :aria-selected="dockStore.activeTabKey === TURN_REVIEW_TAB_KEY"
-          title="本轮变更 Review"
-          data-test="tab-turn-review"
-          @click="dockStore.selectTab(TURN_REVIEW_TAB_KEY)"
-        >
-          <button type="button" class="wb-tab-select">
-            <span class="wb-tab-label file-tab-name">Review</span>
-          </button>
-          <button
-            type="button"
-            class="wb-tab-close tab-close-icon"
-            title="关闭 Review 标签"
-            aria-label="关闭 Review 标签"
-            data-test="close-turn-review-tab"
-            @click.stop="dockStore.closeTurnReview()"
-          >
-            <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <line x1="3" y1="3" x2="13" y2="13" />
-              <line x1="13" y1="3" x2="3" y2="13" />
-            </svg>
-          </button>
-        </div>
-
         <!-- Dynamic Opened File Tabs -->
         <div
           v-for="fileTab in dockStore.openTabs"
@@ -389,6 +358,7 @@ const currentDirectory = computed(() => {
               path,
               ...options
             })"
+            @add-comment="emit('add-comment', $event)"
           />
           <div v-else class="dock-empty-hint" data-test="dock-empty">
             <ListEmptyState
@@ -398,24 +368,6 @@ const currentDirectory = computed(() => {
               hint="在左侧项目树中选择一个项目即可浏览文件。"
             />
           </div>
-        </div>
-
-        <!-- Turn Review Panel -->
-        <div
-          v-if="dockStore.activeReview"
-          v-show="dockStore.activeTabKey === TURN_REVIEW_TAB_KEY"
-          class="file-viewer-wrapper"
-          data-test="turn-review-container"
-        >
-          <TurnReviewPanel
-            :project-id="dockStore.activeReview.projectId"
-            :worktree-id="dockStore.activeReview.worktreeId"
-            :session-id="dockStore.activeReview.sessionId"
-            :turn-id="dockStore.activeReview.turnId"
-            :active-path="dockStore.activeReview.activePath"
-            @select-path="(p) => dockStore.setActiveReviewPath(p)"
-            @add-comment="emit('add-comment', $event)"
-          />
         </div>
 
         <!-- Tab 2..N: Opened File Viewers (Preserved Instances for Draft Protection) -->

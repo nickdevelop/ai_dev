@@ -160,7 +160,8 @@ function renderDiffEditor() {
   const origText = diffData.value.originalContent ?? ''
   const modText = diffData.value.modifiedContent ?? ''
 
-  if (!diffEditor) {
+  if (!diffEditor || diffEditor.getContainerDomNode() !== diffContainerRef.value) {
+    disposeDiffEditor()
     diffEditor = monaco.editor.createDiffEditor(diffContainerRef.value, {
       theme: themeName,
       readOnly: true,
@@ -229,6 +230,7 @@ async function fetchDiff() {
   loading.value = true
   error.value = ''
   closeInlineCommentEditor()
+  disposeDiffEditor()
   try {
     let res: GitFileDiffResponse
     if (props.turnId && props.sessionId) {

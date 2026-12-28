@@ -13,7 +13,7 @@ import type { FileTreeNode, GitCommitItem, GitStatusItem } from '../shared/types
 export interface FileTreeSnapshot {
   // 'changes' and 'all' are retained only for backward compatibility when reading
   // snapshots saved before the two sub-tabs were merged into 'files'.
-  activeTab: 'files' | 'sub-sessions' | 'changes' | 'all'
+  activeTab: 'files' | 'sub-sessions' | 'review' | 'changes' | 'all'
   showCommitView?: boolean
   changeViewMode?: 'group' | 'tree'
   searchQuery: string

@@ -34,6 +34,7 @@ export interface ActiveTurnReview {
   sessionId: string
   turnId: string
   activePath?: string
+  openSeq?: number
 }
 const ACTIVITY_STORAGE_KEY = 'dev-platform-activity-pane-v1'
 const PREVIEW_WIDTH_STORAGE_KEY = 'dev-platform-preview-width-v1'
@@ -205,8 +206,9 @@ export const useWorkspaceDockStore = defineStore('workspaceDock', {
     },
 
     openTurnReview(payload: ActiveTurnReview) {
-      this.activeReview = { ...payload }
-      this.activeTabKey = TURN_REVIEW_TAB_KEY
+      const nextSeq = (this.activeReview?.openSeq ?? 0) + 1
+      this.activeReview = { ...payload, openSeq: nextSeq }
+      this.activeTabKey = FILE_TREE_TAB_KEY
       if (this.previewCollapsed) {
         this.setPreviewCollapsed(false)
       }
