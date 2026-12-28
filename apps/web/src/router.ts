@@ -1,9 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { setOnUnauthorized } from './api/client'
+import { describeApiError, setOnUnauthorized } from './api/client'
 import { useAuthStore } from './stores/auth'
 import AppShell from './features/workspace/AppShell.vue'
 import EmptyWorkspace from './features/workspace/EmptyWorkspace.vue'
 import LoginView from './views/LoginView.vue'
+import ConnectionErrorView from './views/ConnectionErrorView.vue'
 import NewSessionPanel from './features/chat/composer/NewSessionPanel.vue'
 import SessionChatPanel from './features/chat/SessionChatPanel.vue'
 import ChatPanel from './features/chat/pure/ChatPanel.vue'
@@ -258,6 +259,11 @@ export function createAppRouter() {
         component: LoginView,
       },
       {
+        path: '/connection-error',
+        name: 'connection-error',
+        component: ConnectionErrorView,
+      },
+      {
         path: '/:pathMatch(.*)*',
         redirect: { name: 'home' },
       },
@@ -272,7 +278,15 @@ export function createAppRouter() {
   router.beforeEach(async (to) => {
     if (to.meta.requiresAuth !== true) return
     const auth = useAuthStore()
-    await auth.ensureSession()
+    try {
+      await auth.ensureSession()
+    } catch (error) {
+      auth.setSessionError(describeApiError(error, '无法连接到后端服务，请检查网络或服务状态。'))
+      return {
+        name: 'connection-error',
+        query: to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : undefined,
+      }
+    }
     if (!auth.isAuthenticated) {
       return { name: 'login' }
     }

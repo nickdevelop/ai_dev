@@ -10,7 +10,7 @@ import {
 import * as path from 'node:path'
 import { getAppIconPath } from './icon'
 import { registerWebContentsShortcuts } from './shortcuts'
-import type { SaveShortcutsResult, ShortcutConfig } from '../shared/types'
+import type { SaveShortcutsResult, ServerConnection, ShortcutConfig } from '../shared/types'
 
 export function getPartitionForConnection(connId: string): string {
   return `persist:conn_${connId}`
@@ -20,6 +20,7 @@ export interface WindowManagerCallbacks {
   onQuitRequested: () => void
   onOpenShortcutQuickAssistant: () => Promise<void> | void
   onBeforeShowMainWindow?: () => Promise<void> | void
+  onSwitchConnection?: (id: string) => Promise<void> | void
 }
 
 export class WindowManager {
@@ -30,6 +31,7 @@ export class WindowManager {
   private quickAssistantConnId: string | null = null
   private webContentsToConnId = new Map<number, string>()
   private tray: Tray | null = null
+  private trayMenuSignature = ''
   private isQuitting = false
 
   constructor(private callbacks: WindowManagerCallbacks) {}
@@ -92,7 +94,32 @@ export class WindowManager {
     this.tray = new Tray(icon)
     this.tray.setToolTip('AI-Dev-Platform')
 
-    const contextMenu = Menu.buildFromTemplate([
+    this.updateTrayMenu([], 'local')
+    this.tray.on('click', () => {
+      void this.showMainWindow()
+    })
+  }
+
+  public updateTrayMenu(connections: ServerConnection[], activeId: string): void {
+    if (!this.tray) return
+    const signature = `${activeId}|${connections.map((c) => `${c.id}:${c.type}:${c.name}`).join(',')}`
+    if (signature === this.trayMenuSignature) return
+    this.trayMenuSignature = signature
+
+    const switchItems: Electron.MenuItemConstructorOptions[] = connections.map((conn) => ({
+      label: conn.type === 'local' ? `${conn.name}（本地）` : conn.name,
+      type: 'radio',
+      checked: conn.id === activeId,
+      click: () => {
+        if (this.callbacks.onSwitchConnection) {
+          void this.callbacks.onSwitchConnection(conn.id)
+        } else {
+          void this.showMainWindow()
+        }
+      },
+    }))
+
+    const template: Electron.MenuItemConstructorOptions[] = [
       {
         label: '显示主窗口',
         click: () => {
@@ -105,6 +132,15 @@ export class WindowManager {
           void this.callbacks.onOpenShortcutQuickAssistant()
         },
       },
+      ...(switchItems.length > 0
+        ? [
+            { type: 'separator' as const },
+            {
+              label: '切换连接',
+              submenu: switchItems,
+            },
+          ]
+        : []),
       { type: 'separator' },
       {
         label: '退出应用',
@@ -113,12 +149,9 @@ export class WindowManager {
           this.callbacks.onQuitRequested()
         },
       },
-    ])
+    ]
 
-    this.tray.setContextMenu(contextMenu)
-    this.tray.on('click', () => {
-      void this.showMainWindow()
-    })
+    this.tray.setContextMenu(Menu.buildFromTemplate(template))
   }
 
   public async createMainWindow(): Promise<BrowserWindow> {
@@ -433,6 +466,7 @@ export class WindowManager {
     if (this.tray) {
       this.tray.destroy()
       this.tray = null
+      this.trayMenuSignature = ''
     }
 
     for (const view of this.connectionViews.values()) {

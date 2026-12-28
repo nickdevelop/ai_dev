@@ -26,6 +26,7 @@ export const useAuthStore = defineStore('auth', {
     // The session endpoint is consulted once per page load, not on every
     // navigation; afterwards the store's state is the source of truth.
     sessionChecked: false,
+    sessionError: null as string | null,
   }),
 
   getters: {
@@ -45,7 +46,12 @@ export const useAuthStore = defineStore('auth', {
       const session = await get<SessionResponse>('/auth/session')
       this.apply(session)
       this.sessionChecked = true
+      this.sessionError = null
       return session.csrfToken
+    },
+
+    setSessionError(message: string | null) {
+      this.sessionError = message
     },
 
     async login(password: string) {

@@ -99,8 +99,17 @@ function getDesktopStatus(selfConnectionId?: string): DesktopStatus {
   }
 }
 
+function refreshTrayMenu() {
+  if (!windowManager || !connectionStore) return
+  windowManager.updateTrayMenu(
+    connectionStore.getConnections(),
+    connectionStore.getActiveConnection().id,
+  )
+}
+
 function broadcastStatus() {
   if (!windowManager) return
+  refreshTrayMenu()
   for (const { webContents, connId } of windowManager.getAllWebContentsWithConnId()) {
     webContents.send('desktop:status-changed', getDesktopStatus(connId))
   }
@@ -388,6 +397,14 @@ async function init() {
       await windowManager.activateConnectionView(activeId, port)
       broadcastStatus()
     },
+    onSwitchConnection: async (id: string) => {
+      try {
+        await openAndActivateConnection(id)
+        await windowManager.showMainWindow()
+      } catch (e: any) {
+        console.error('[Main] Failed to switch connection from tray:', e?.message || e)
+      }
+    },
   })
 
   serviceManager.onStatusChange((_status) => {
@@ -396,6 +413,7 @@ async function init() {
 
   registerIpcHandlers()
   windowManager.initTray()
+  refreshTrayMenu()
   windowManager.registerGlobalShortcuts(shortcutStore.getShortcuts())
 
   await windowManager.createMainWindow()
