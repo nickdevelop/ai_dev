@@ -818,3 +818,31 @@ details[open] > summary > .step-caret {
 .waiting-text {
   font-weight: 500;
 }
+
+/* Decorative centered divider between a turn's Review card and the next message. */
+.turn-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 180px;
+  max-width: 60%;
+  margin: 14px auto 10px;
+}
+
+.turn-divider::before,
+.turn-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--color-border-strong);
+}
+
+.turn-divider-mark {
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--color-text-muted);
+  opacity: 0.55;
+  transform: rotate(45deg);
+}

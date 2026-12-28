@@ -958,12 +958,23 @@ async function copyMessage(entry: ChatEntry) {
           </details>
         </template>
 
-        <TurnChangesCard
+        <template
           v-for="tc in turnChangesAfterBlockIdx.get(blockIdx) ?? []"
           :key="`tc:${tc.turnId}`"
-          :changes="tc"
-          @review="(turnId, filePath) => emit('review-turn', turnId, filePath)"
-        />
+        >
+          <TurnChangesCard
+            :changes="tc"
+            @review="(turnId, filePath) => emit('review-turn', turnId, filePath)"
+          />
+          <div
+            v-if="blockIdx < displayedBlocks.length - 1 || props.running"
+            class="turn-divider"
+            data-test="turn-divider"
+            aria-hidden="true"
+          >
+            <span class="turn-divider-mark"></span>
+          </div>
+        </template>
       </li>
 
       <!-- Running indicator row when session turn is running -->
