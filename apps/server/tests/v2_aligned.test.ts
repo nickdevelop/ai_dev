@@ -1823,7 +1823,7 @@ rl.on("line", (line) => {
       const versionRow = upgraded.sqlite
         .query<{ user_version: number }, []>("PRAGMA user_version;")
         .get();
-      expect(Number(versionRow?.user_version)).toBe(5);
+      expect(Number(versionRow?.user_version)).toBe(6);
 
       const sessionCols = upgraded.sqlite
         .query<{ name: string }, []>("PRAGMA table_info(sessions);")

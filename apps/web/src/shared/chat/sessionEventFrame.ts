@@ -120,6 +120,10 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
     if (event.interaction) store.applyInteraction(sessionId, event.interaction)
     return
   }
+  if ((event.type as string) === 'turn_changes') {
+    store.applyTurnChanges?.(sessionId, event as unknown as TurnChangeSet)
+    return
+  }
   if (event.type === 'tool_result' || event.type === 'error') {
     if (store.recordPersistedEvent) {
       const accepted = store.recordPersistedEvent(sessionId, event)

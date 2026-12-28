@@ -188,7 +188,37 @@ export function createProjectSessionsRoutes(
   });
 
   app.get("/:id/sessions/:sessionId/turns/activity", (c) => {
-    return c.json({ turns: [] });
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    try {
+      return c.json(svc.getTurnsActivity(projectId, c.req.param("sessionId")));
+    } catch {
+      return apiError(c, 404, "not_found");
+    }
+  });
+
+  app.get("/:id/sessions/:sessionId/turns/:turnId/diff", async (c) => {
+    const projectId = parseId(c.req.param("id"));
+    if (!projectId) return apiError(c, 400, "invalid_id");
+    const filePath = c.req.query("path")?.trim();
+    if (!filePath) return apiError(c, 400, "invalid_request", "path is required");
+    const oldPath = c.req.query("oldPath") || undefined;
+    try {
+      const diff = await svc.getTurnFileDiff(
+        projectId,
+        c.req.param("sessionId"),
+        c.req.param("turnId"),
+        filePath,
+        oldPath,
+      );
+      return c.json(diff);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "snapshot_unavailable") {
+        return apiError(c, 409, "snapshot_unavailable", "该轮未捕获精确快照或无法读取历史内容");
+      }
+      return apiError(c, 404, "not_found");
+    }
   });
 
   // Interactions: Permission + Form reply

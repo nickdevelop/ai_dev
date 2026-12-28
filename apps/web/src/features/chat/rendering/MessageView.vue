@@ -34,6 +34,7 @@ import FoldableUserText from './FoldableUserText.vue'
 import SessionActivityLog from './SessionActivityLog.vue'
 import EditToolBlock from './EditToolBlock.vue'
 import ToolOutput from './ToolOutput.vue'
+import TurnChangesCard from './TurnChangesCard.vue'
 import ImagePreviewModal from './ImagePreviewModal.vue'
 import RunningIndicator from '../../../shared/components/RunningIndicator.vue'
 import {
@@ -41,7 +42,7 @@ import {
   promptBlockLabel,
   type ParsedUserMessage,
 } from '../../../shared/utils/promptBlock'
-import type { Capabilities, TurnProgress } from '../../../api/sessions'
+import type { Capabilities, TurnChangeSet, TurnProgress } from '../../../api/sessions'
 import type { ImageAttachment } from '../../../api/messageTypes'
 import type { ChatEntry } from '../state/entry'
 import type { StreamStatus } from '../../../stores/sessions'
@@ -54,6 +55,7 @@ const props = defineProps<{
   display?: 'all' | 'messages' | 'activity' | 'chat'
   running?: boolean
   turnProgress?: TurnProgress | null
+  turnChanges?: TurnChangeSet[]
   // Pure-chat message actions. Agent session panels leave these off.
   canEditUserMessages?: boolean
   canRegenerateEntryId?: string | null
@@ -64,6 +66,7 @@ const emit = defineEmits<{
   edit: [entry: ChatEntry]
   regenerate: [entry: ChatEntry]
   'open-file': [filePath: string]
+  'review-turn': [turnId: string, filePath?: string]
 }>()
 
 function handleFoldableOpenFile(filePath: string, line?: number) {
@@ -235,6 +238,61 @@ const displayedBlocks = computed<log.RenderBlock[]>(() =>
   log.blocksForDisplay(renderBlocks.value, displayMode.value),
 )
 
+// Map each non-empty TurnChangeSet to the index of the last displayed block belonging to that turn.
+const turnChangesAfterBlockIdx = computed(() => {
+  const result = new Map<number, TurnChangeSet[]>()
+  const changesList = (props.turnChanges ?? []).filter((c) => Array.isArray(c.files) && c.files.length > 0)
+  if (changesList.length === 0 || displayedBlocks.value.length === 0) return result
+
+  const blocks = displayedBlocks.value
+  const blockTurnId = (b: log.RenderBlock): string => {
+    if (b.kind === 'entry') return b.entry.turnId ?? ''
+    for (let i = b.entries.length - 1; i >= 0; i -= 1) {
+      if (b.entries[i].turnId) return b.entries[i].turnId!
+    }
+    return ''
+  }
+  const blockMaxSeq = (b: log.RenderBlock): number => {
+    if (b.kind === 'entry') return b.entry.sequence ?? -1
+    let max = -1
+    for (const e of b.entries) {
+      if (typeof e.sequence === 'number' && e.sequence > max) max = e.sequence
+    }
+    return max
+  }
+
+  const sorted = [...changesList].sort((a, b) => (a.userEventSeq ?? 0) - (b.userEventSeq ?? 0))
+  for (let ci = 0; ci < sorted.length; ci += 1) {
+    const change = sorted[ci]
+    let anchor = -1
+    // 1. Prefer exact turnId match
+    for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
+      if (blockTurnId(blocks[bi]) === change.turnId) {
+        anchor = bi
+        break
+      }
+    }
+    // 2. Fallback: match by userEventSeq range [this.userEventSeq, next.userEventSeq)
+    if (anchor === -1 && typeof change.userEventSeq === 'number' && change.userEventSeq > 0) {
+      const nextSeq = ci + 1 < sorted.length ? (sorted[ci + 1].userEventSeq ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER
+      for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
+        const seq = blockMaxSeq(blocks[bi])
+        if (seq >= change.userEventSeq && seq < nextSeq) {
+          anchor = bi
+          break
+        }
+      }
+    }
+    if (anchor === -1) {
+      anchor = blocks.length - 1
+    }
+    const existing = result.get(anchor) ?? []
+    existing.push(change)
+    result.set(anchor, existing)
+  }
+  return result
+})
+
 const previewImage = ref<ImageAttachment | null>(null)
 const showPreviewModal = ref(false)
 
@@ -311,7 +369,7 @@ async function copyMessage(entry: ChatEntry) {
         aria-live="polite"
         :aria-label="props.logLabel ?? '会话消息'"
       >
-      <li v-for="block in displayedBlocks" :key="block.kind === 'entry' ? block.entry.id : block.id" class="chat-entry" :class="block.kind === 'step' ? 'kind-step' : `kind-${block.entry.kind}`">
+      <li v-for="(block, blockIdx) in displayedBlocks" :key="block.kind === 'entry' ? block.entry.id : block.id" class="chat-entry" :class="block.kind === 'step' ? 'kind-step' : `kind-${block.entry.kind}`">
         <template v-if="block.kind === 'entry'">
           <template v-if="block.entry.kind === 'message'">
             <div class="bubble" :class="block.entry.role === 'user' ? 'bubble-user' : 'bubble-agent'" data-test="bubble">
@@ -889,6 +947,13 @@ async function copyMessage(entry: ChatEntry) {
             </div>
           </details>
         </template>
+
+        <TurnChangesCard
+          v-for="tc in turnChangesAfterBlockIdx.get(blockIdx) ?? []"
+          :key="`tc:${tc.turnId}`"
+          :changes="tc"
+          @review="(turnId, filePath) => emit('review-turn', turnId, filePath)"
+        />
       </li>
 
       <!-- Running indicator row when session turn is running -->

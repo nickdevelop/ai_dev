@@ -143,10 +143,41 @@ CREATE TABLE IF NOT EXISTS session_events (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   sequence INTEGER NOT NULL,
   type TEXT NOT NULL,
+  turn_id TEXT NOT NULL DEFAULT '',
   payload_json TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_session_events_sid_seq ON session_events(session_id, sequence);
+
+CREATE TABLE IF NOT EXISTS session_turns (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  user_event_seq INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'running',
+  workspace_key TEXT NOT NULL DEFAULT '',
+  before_tree TEXT NOT NULL DEFAULT '',
+  after_tree TEXT NOT NULL DEFAULT '',
+  total_files INTEGER NOT NULL DEFAULT 0,
+  total_additions INTEGER NOT NULL DEFAULT 0,
+  total_deletions INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_session_turns_session ON session_turns(session_id, user_event_seq);
+
+CREATE TABLE IF NOT EXISTS session_turn_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  turn_id TEXT NOT NULL REFERENCES session_turns(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  old_path TEXT,
+  status TEXT NOT NULL,
+  additions INTEGER NOT NULL DEFAULT 0,
+  deletions INTEGER NOT NULL DEFAULT 0,
+  is_binary INTEGER NOT NULL DEFAULT 0,
+  touched_in_turn INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_session_turn_files_turn ON session_turn_files(turn_id);
 
 CREATE TABLE IF NOT EXISTS pi_session_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -640,6 +671,47 @@ const DB_MIGRATIONS: DbMigration[] = [
       };
       collectFromTable("mcp_tool_configs");
       collectFromTable("employee_mcp_tools");
+    },
+  },
+  {
+    version: 6,
+    name: "add_session_turns_and_shadow_git",
+    up: (raw) => {
+      const evCols = getColumnNames(raw, "session_events");
+      if (!evCols.has("turn_id")) {
+        raw.exec("ALTER TABLE session_events ADD COLUMN turn_id TEXT NOT NULL DEFAULT '';");
+      }
+      raw.exec("CREATE INDEX IF NOT EXISTS idx_session_events_turn_id ON session_events(session_id, turn_id);");
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS session_turns (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          user_event_seq INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'running',
+          workspace_key TEXT NOT NULL DEFAULT '',
+          before_tree TEXT NOT NULL DEFAULT '',
+          after_tree TEXT NOT NULL DEFAULT '',
+          total_files INTEGER NOT NULL DEFAULT 0,
+          total_additions INTEGER NOT NULL DEFAULT 0,
+          total_deletions INTEGER NOT NULL DEFAULT 0,
+          started_at TEXT NOT NULL,
+          ended_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_session_turns_session ON session_turns(session_id, user_event_seq);
+        CREATE TABLE IF NOT EXISTS session_turn_files (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          turn_id TEXT NOT NULL REFERENCES session_turns(id) ON DELETE CASCADE,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          path TEXT NOT NULL,
+          old_path TEXT,
+          status TEXT NOT NULL,
+          additions INTEGER NOT NULL DEFAULT 0,
+          deletions INTEGER NOT NULL DEFAULT 0,
+          is_binary INTEGER NOT NULL DEFAULT 0,
+          touched_in_turn INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_session_turn_files_turn ON session_turn_files(turn_id);
+      `);
     },
   },
 ];

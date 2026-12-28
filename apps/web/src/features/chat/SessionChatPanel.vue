@@ -1180,8 +1180,16 @@ async function removeSession() {
                   :stream-status="streamStatus"
                   :running="isRunning"
                   :turn-progress="activeTurnProgress"
+                  :turn-changes="sessions.turnChangesFor(activeSession.id)"
                   display="all"
                   @open-file="onOpenFileFromMarkdown"
+                  @review-turn="(turnId, filePath) => workspaceDock.openTurnReview({
+                    projectId: activeSession!.projectId,
+                    worktreeId: activeSession!.worktreeId ?? 0,
+                    sessionId: activeSession!.id,
+                    turnId,
+                    activePath: filePath,
+                  })"
                 />
 
                 <button

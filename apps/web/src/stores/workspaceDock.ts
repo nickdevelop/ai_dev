@@ -26,6 +26,15 @@ export interface WorkspaceScope {
 }
 
 export const FILE_TREE_TAB_KEY = '__filetree__'
+export const TURN_REVIEW_TAB_KEY = '__turn_review__'
+
+export interface ActiveTurnReview {
+  projectId: number
+  worktreeId?: number
+  sessionId: string
+  turnId: string
+  activePath?: string
+}
 const ACTIVITY_STORAGE_KEY = 'dev-platform-activity-pane-v1'
 const PREVIEW_WIDTH_STORAGE_KEY = 'dev-platform-preview-width-v1'
 const DEFAULT_PREVIEW_WIDTH = 540
@@ -79,6 +88,7 @@ export const useWorkspaceDockStore = defineStore('workspaceDock', {
     activeScope: null as WorkspaceScope | null,
     openTabs: [] as WorkspaceFileTab[],
     activeTabKey: FILE_TREE_TAB_KEY as string,
+    activeReview: null as ActiveTurnReview | null,
     previewCollapsed: readStorageBoolean(ACTIVITY_STORAGE_KEY, false),
     previewWidth: readStorageInt(PREVIEW_WIDTH_STORAGE_KEY, DEFAULT_PREVIEW_WIDTH, MIN_PREVIEW_WIDTH),
     maximized: false,
@@ -94,7 +104,7 @@ export const useWorkspaceDockStore = defineStore('workspaceDock', {
     },
 
     currentTab(state): WorkspaceFileTab | undefined {
-      if (state.activeTabKey === FILE_TREE_TAB_KEY) return undefined
+      if (state.activeTabKey === FILE_TREE_TAB_KEY || state.activeTabKey === TURN_REVIEW_TAB_KEY) return undefined
       return state.openTabs.find((t) => t.key === state.activeTabKey)
     },
 
@@ -192,6 +202,26 @@ export const useWorkspaceDockStore = defineStore('workspaceDock', {
 
     selectTab(tabKey: string) {
       this.activeTabKey = tabKey
+    },
+
+    openTurnReview(payload: ActiveTurnReview) {
+      this.activeReview = { ...payload }
+      this.activeTabKey = TURN_REVIEW_TAB_KEY
+      if (this.previewCollapsed) {
+        this.setPreviewCollapsed(false)
+      }
+    },
+
+    setActiveReviewPath(path: string) {
+      if (!this.activeReview) return
+      this.activeReview = { ...this.activeReview, activePath: path }
+    },
+
+    closeTurnReview() {
+      this.activeReview = null
+      if (this.activeTabKey === TURN_REVIEW_TAB_KEY) {
+        this.activeTabKey = this.openTabs.length > 0 ? this.openTabs[this.openTabs.length - 1].key : FILE_TREE_TAB_KEY
+      }
     },
 
     closeTab(tabKey: string) {

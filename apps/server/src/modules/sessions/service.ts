@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { FileDiffInfo, ToolKind, ToolStatus } from "@dev-platform/shared";
 import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
-import { agentRoles, projects, prompts, sessionEvents, sessions, type AppDb } from "../../db/index.ts";
+import {
+  agentRoles,
+  projects,
+  prompts,
+  sessionEvents,
+  sessions,
+  sessionTurnFiles,
+  sessionTurns,
+  type AppDb,
+} from "../../db/index.ts";
 import { isAcpBackend } from "../../engines/acp/adapters.ts";
 import type { InteractionCoordinator } from "../../engines/elicitation.ts";
 import { normalizeImageAttachments, type NormalizedImageAttachment } from "../../engines/images.ts";
@@ -16,6 +26,64 @@ import {
 import type { UnifiedEventBus } from "../events/bus.ts";
 import type { EmployeeMcpToolDto, McpCallContext, McpService } from "../mcp/service.ts";
 import type { ProjectService } from "../projects/service.ts";
+import { isGitWorkspace, ShadowGitService } from "./shadow-git.ts";
+
+export interface TurnFileChangeDto {
+  path: string;
+  oldPath: string | null;
+  status: "A" | "M" | "D" | "R";
+  additions: number;
+  deletions: number;
+  isBinary: boolean;
+  touchedInTurn: boolean;
+}
+
+export interface TurnChangeSetDto {
+  sessionId: string;
+  turnId: string;
+  userEventSeq: number;
+  status: "running" | "completed" | "cancelled" | "failed";
+  worktreeId?: number;
+  isGit: boolean;
+  hasSnapshot: boolean;
+  files: TurnFileChangeDto[];
+  totalAdditions: number;
+  totalDeletions: number;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface TurnFileDiffResponseDto {
+  turnId: string;
+  path: string;
+  oldPath: string | null;
+  status: string;
+  isBinary: boolean;
+  additions: number;
+  deletions: number;
+  originalContent: string;
+  modifiedContent: string;
+}
+
+function normalizeRelWorkspacePath(cwd: string, rawPath?: string): string | null {
+  if (!rawPath) return null;
+  const trimmed = rawPath.trim().replace(/\\/g, "/");
+  if (!trimmed) return null;
+  if (isAbsolute(rawPath)) {
+    const rel = relative(resolve(cwd), resolve(rawPath)).replace(/\\/g, "/");
+    if (!rel || rel.startsWith("../") || rel === "..") return null;
+    return rel;
+  }
+  return trimmed.replace(/^\.\//, "");
+}
+
+function mapToolFileStatus(status?: string): "A" | "M" | "D" | "R" {
+  const s = (status || "").toLowerCase();
+  if (s === "added" || s === "a") return "A";
+  if (s === "deleted" || s === "d") return "D";
+  if (s === "renamed" || s === "r") return "R";
+  return "M";
+}
 
 export interface NormalizedEvent {
   instanceId: string;
@@ -23,6 +91,7 @@ export interface NormalizedEvent {
   backend: string;
   sequence: number;
   timestamp: string;
+  turnId?: string;
   type:
     | "lifecycle"
     | "message"
@@ -180,10 +249,19 @@ export class CodingSessionService {
   private eventListeners = new Map<string, Set<(event: NormalizedEvent) => void>>();
   private acpCommandOverride?: (backend: string) => { command: string; args: string[] } | undefined;
   private acpHosts: AcpHostManager;
+  private shadowGit: ShadowGitService;
   private sessionTitleGenerator?: (rawMessage: string) => Promise<string | null>;
 
   setSessionTitleGenerator(fn: (rawMessage: string) => Promise<string | null>): void {
     this.sessionTitleGenerator = fn;
+  }
+
+  getShadowGitService(): ShadowGitService {
+    return this.shadowGit;
+  }
+
+  setShadowGitService(svc: ShadowGitService): void {
+    this.shadowGit = svc;
   }
 
   constructor(
@@ -195,8 +273,10 @@ export class CodingSessionService {
     private bus: UnifiedEventBus,
     private mcp?: McpService,
     acpHosts?: AcpHostManager,
+    shadowGit?: ShadowGitService,
   ) {
     this.acpHosts = acpHosts ?? new AcpHostManager();
+    this.shadowGit = shadowGit ?? new ShadowGitService(appDb.dataDir);
     this.bus.registerSnapshotProvider("sessions", (targetId) => {
       const active = this.activeTurns.get(targetId);
       return {
@@ -763,6 +843,7 @@ export class CodingSessionService {
           sessionId: sessionRow.id,
           sequence: seq,
           type: event.type,
+          turnId: event.turnId ?? "",
           payloadJson: JSON.stringify(event),
           createdAt: event.timestamp,
         })
@@ -1049,7 +1130,11 @@ export class CodingSessionService {
     for (const r of evRows) {
       try {
         const parsed = JSON.parse(r.payloadJson) as NormalizedEvent;
-        events.push({ ...parsed, replayed: true });
+        events.push({
+          ...parsed,
+          ...(r.turnId && !parsed.turnId ? { turnId: r.turnId } : {}),
+          replayed: true,
+        });
       } catch {
         // skip corrupted row
       }
@@ -1167,9 +1252,10 @@ export class CodingSessionService {
     const historyBefore = this.loadPiHistory(sessionId);
     const normalizedImages = normalizeImageAttachments(body.images);
 
-    // Emit user message + turn started
-    this.appendAndPublish(updatedRow, {
+    // Emit user message + persist turn row + turn started
+    const userEvent = this.appendAndPublish(updatedRow, {
       type: "message",
+      turnId,
       message: {
         role: "user",
         text: body.text,
@@ -1177,19 +1263,39 @@ export class CodingSessionService {
         ...(normalizedImages.length > 0 ? { images: normalizedImages } : {}),
       },
     });
+    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, updatedRow.worktreeId || undefined);
+    const workspaceKey = this.shadowGit.getWorkspaceKey(cwd);
+    this.appDb.db
+      .insert(sessionTurns)
+      .values({
+        id: turnId,
+        sessionId: updatedRow.id,
+        userEventSeq: userEvent.sequence,
+        status: "running",
+        workspaceKey,
+        beforeTree: "",
+        afterTree: "",
+        totalFiles: 0,
+        totalAdditions: 0,
+        totalDeletions: 0,
+        startedAt: now,
+        endedAt: null,
+      })
+      .run();
     this.appendAndPublish(
       updatedRow,
-      { type: "turn", turn: { id: turnId, phase: "started" } },
+      { type: "turn", turnId, turn: { id: turnId, phase: "started" } },
       false,
     );
-
-    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, updatedRow.worktreeId || undefined);
 
     // Execute turn asynchronously
     void this.executeTurnAsync(
       updatedRow,
       turnId,
+      userEvent.sequence,
+      now,
       cwd,
+      workspaceKey,
       body.text,
       normalizedImages,
       effectiveModel,
@@ -1205,7 +1311,10 @@ export class CodingSessionService {
   private async executeTurnAsync(
     sessionRow: typeof sessions.$inferSelect,
     turnId: string,
+    userEventSeq: number,
+    startedAt: string,
     cwd: string,
+    workspaceKey: string,
     prompt: string,
     images: NormalizedImageAttachment[],
     model: string,
@@ -1215,6 +1324,54 @@ export class CodingSessionService {
     systemPromptOverride?: string,
   ): Promise<void> {
     let outcome: "completed" | "cancelled" | "failed" = "completed";
+    const touchedPaths = new Set<string>();
+    const fallbackFiles = new Map<string, TurnFileChangeDto>();
+    const recordToolResultFiles = (targets?: string[], files?: FileDiffInfo[]) => {
+      if (Array.isArray(targets)) {
+        for (const t of targets) {
+          const norm = normalizeRelWorkspacePath(cwd, t);
+          if (norm) touchedPaths.add(norm);
+        }
+      }
+      if (Array.isArray(files)) {
+        for (const f of files) {
+          const norm = normalizeRelWorkspacePath(cwd, f.file);
+          if (!norm) continue;
+          touchedPaths.add(norm);
+          const prev = fallbackFiles.get(norm);
+          if (prev) {
+            prev.additions += Number(f.additions) || 0;
+            prev.deletions += Number(f.deletions) || 0;
+            prev.status = mapToolFileStatus(f.status);
+          } else {
+            fallbackFiles.set(norm, {
+              path: norm,
+              oldPath: null,
+              status: mapToolFileStatus(f.status),
+              additions: Number(f.additions) || 0,
+              deletions: Number(f.deletions) || 0,
+              isBinary: false,
+              touchedInTurn: true,
+            });
+          }
+        }
+      }
+    };
+
+    let beforeTree: string | null = null;
+    try {
+      beforeTree = await this.shadowGit.captureTree(cwd);
+      if (beforeTree) {
+        this.appDb.db
+          .update(sessionTurns)
+          .set({ beforeTree })
+          .where(eq(sessionTurns.id, turnId))
+          .run();
+      }
+    } catch {
+      beforeTree = null;
+    }
+
     const isEmployeeChild = sessionRow.sessionKind === "employee_child";
     const sessionMcpTags = isEmployeeChild
       ? sessionRow.roleId > 0
@@ -1280,6 +1437,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "message",
+                  turnId,
                   message: {
                     role: "assistant",
                     text: ev.text,
@@ -1294,6 +1452,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "thinking",
+                  turnId,
                   thinking: { text: ev.text, final: ev.final, durationMs: ev.durationMs },
                 },
                 ev.final,
@@ -1304,6 +1463,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "tool_call",
+                  turnId,
                   toolCall: {
                     callId: ev.callId,
                     name: ev.name,
@@ -1317,9 +1477,11 @@ export class CodingSessionService {
                 false,
               );
             } else if (ev.type === "tool_result") {
+              recordToolResultFiles(ev.targets, ev.metadata?.files);
               // Option B: persist one complete aggregated terminal snapshot per callId
               this.appendAndPublish(sessionRow, {
                 type: "tool_result",
+                turnId,
                 toolResult: {
                   callId: ev.callId,
                   name: ev.name,
@@ -1338,6 +1500,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "interaction",
+                  turnId,
                   interaction: {
                     id: ev.id,
                     kind: ev.kind,
@@ -1351,6 +1514,7 @@ export class CodingSessionService {
             } else if (ev.type === "error") {
               this.appendAndPublish(sessionRow, {
                 type: "error",
+                turnId,
                 error: { code: ev.code, message: ev.message },
               });
             }
@@ -1377,6 +1541,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "message",
+                  turnId,
                   message: {
                     role: "assistant",
                     text: ev.text ?? "",
@@ -1392,6 +1557,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "thinking",
+                  turnId,
                   thinking: {
                     text: ev.text ?? "",
                     final: Boolean(ev.final),
@@ -1406,6 +1572,7 @@ export class CodingSessionService {
                 sessionRow,
                 {
                   type: "tool_call",
+                  turnId,
                   toolCall: {
                     callId: ev.callId ?? "",
                     name: ev.name ?? "",
@@ -1419,9 +1586,11 @@ export class CodingSessionService {
                 false,
               );
             } else if (ev.type === "tool_result") {
+              recordToolResultFiles(ev.targets, ev.metadata?.files);
               // Option B: persist one complete aggregated terminal snapshot per callId
               this.appendAndPublish(sessionRow, {
                 type: "tool_result",
+                turnId,
                 toolResult: {
                   callId: ev.callId ?? "",
                   name: ev.name,
@@ -1438,7 +1607,7 @@ export class CodingSessionService {
             } else if (ev.type === "interaction" && ev.interaction) {
               this.appendAndPublish(
                 sessionRow,
-                { type: "interaction", interaction: ev.interaction },
+                { type: "interaction", turnId, interaction: ev.interaction },
                 false,
               );
             }
@@ -1452,6 +1621,7 @@ export class CodingSessionService {
         outcome = "failed";
         this.appendAndPublish(sessionRow, {
           type: "error",
+          turnId,
           error: {
             code: "turn_failed",
             message: err instanceof Error ? err.message : String(err),
@@ -1463,14 +1633,122 @@ export class CodingSessionService {
       if (current?.turnId === turnId) {
         this.activeTurns.delete(sessionRow.id);
       }
+      const endedAt = new Date().toISOString();
+      let afterTree: string | null = null;
+      let files: TurnFileChangeDto[] = [];
+      let hasSnapshot = false;
+
+      try {
+        afterTree = await this.shadowGit.captureTree(cwd);
+        if (beforeTree && afterTree) {
+          hasSnapshot = true;
+          const diffFiles = await this.shadowGit.diffTrees(cwd, beforeTree, afterTree);
+          files = diffFiles.map((df) => ({
+            path: df.path,
+            oldPath: df.oldPath,
+            status: df.status,
+            additions: df.additions,
+            deletions: df.deletions,
+            isBinary: df.isBinary,
+            touchedInTurn: touchedPaths.has(df.path) || (df.oldPath ? touchedPaths.has(df.oldPath) : false),
+          }));
+          if (files.length > 0) {
+            await this.shadowGit.pinTurnRefs(workspaceKey, turnId, beforeTree, afterTree);
+          }
+        } else {
+          files = Array.from(fallbackFiles.values());
+        }
+      } catch {
+        hasSnapshot = false;
+        files = Array.from(fallbackFiles.values());
+      }
+
+      const totalAdditions = files.reduce((sum, f) => sum + f.additions, 0);
+      const totalDeletions = files.reduce((sum, f) => sum + f.deletions, 0);
+
+      try {
+        this.appDb.sqlite.exec("BEGIN IMMEDIATE;");
+        try {
+          if (files.length > 0) {
+            const insertFile = this.appDb.sqlite.query(
+              `INSERT INTO session_turn_files
+                 (turn_id, session_id, path, old_path, status, additions, deletions, is_binary, touched_in_turn)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            );
+            for (const f of files) {
+              insertFile.run(
+                turnId,
+                sessionRow.id,
+                f.path,
+                f.oldPath ?? null,
+                f.status,
+                f.additions,
+                f.deletions,
+                f.isBinary ? 1 : 0,
+                f.touchedInTurn ? 1 : 0,
+              );
+            }
+          }
+          this.appDb.sqlite
+            .query(
+              `UPDATE session_turns
+               SET status = ?,
+                   before_tree = ?,
+                   after_tree = ?,
+                   total_files = ?,
+                   total_additions = ?,
+                   total_deletions = ?,
+                   ended_at = ?
+               WHERE id = ?`,
+            )
+            .run(
+              outcome,
+              hasSnapshot && beforeTree ? beforeTree : "",
+              hasSnapshot && afterTree ? afterTree : "",
+              files.length,
+              totalAdditions,
+              totalDeletions,
+              endedAt,
+              turnId,
+            );
+          this.appDb.sqlite.exec("COMMIT;");
+        } catch (txErr) {
+          try {
+            this.appDb.sqlite.exec("ROLLBACK;");
+          } catch {
+            // ignore rollback error
+          }
+          throw txErr;
+        }
+      } catch {
+        // Never block turn completion on review persistence errors
+      }
+
       this.appDb.db
         .update(sessions)
-        .set({ updatedAt: new Date().toISOString() })
+        .set({ updatedAt: endedAt })
         .where(eq(sessions.id, sessionRow.id))
         .run();
+
+      const changesPayload: TurnChangeSetDto = {
+        sessionId: sessionRow.id,
+        turnId,
+        userEventSeq,
+        status: outcome,
+        worktreeId: sessionRow.worktreeId || undefined,
+        isGit: isGitWorkspace(cwd),
+        hasSnapshot,
+        files,
+        totalAdditions,
+        totalDeletions,
+        startedAt,
+        endedAt,
+      };
+      this.bus.publish("sessions", sessionRow.id, "turn_changes", changesPayload);
+
       this.appendAndPublish(
         sessionRow,
-        { type: "turn", turn: { id: turnId, phase: "ended", outcome } },
+        { type: "turn", turnId, turn: { id: turnId, phase: "ended", outcome } },
         false,
       );
     }
@@ -1523,12 +1801,142 @@ export class CodingSessionService {
     return this.toDto(updated);
   }
 
+  getTurnsActivity(projectId: number, sessionId: string): { turns: TurnChangeSetDto[] } {
+    const sess = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!sess) throw new Error("not_found");
+
+    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, sess.worktreeId || undefined);
+    const isGit = isGitWorkspace(cwd);
+
+    const turnRows = this.appDb.db
+      .select()
+      .from(sessionTurns)
+      .where(eq(sessionTurns.sessionId, sessionId))
+      .orderBy(asc(sessionTurns.userEventSeq))
+      .all();
+
+    if (turnRows.length === 0) return { turns: [] };
+
+    const fileRows = this.appDb.db
+      .select()
+      .from(sessionTurnFiles)
+      .where(eq(sessionTurnFiles.sessionId, sessionId))
+      .orderBy(asc(sessionTurnFiles.id))
+      .all();
+
+    const filesByTurn = new Map<string, TurnFileChangeDto[]>();
+    for (const f of fileRows) {
+      let arr = filesByTurn.get(f.turnId);
+      if (!arr) {
+        arr = [];
+        filesByTurn.set(f.turnId, arr);
+      }
+      arr.push({
+        path: f.path,
+        oldPath: f.oldPath ?? null,
+        status: (f.status as "A" | "M" | "D" | "R") || "M",
+        additions: f.additions,
+        deletions: f.deletions,
+        isBinary: Boolean(f.isBinary),
+        touchedInTurn: Boolean(f.touchedInTurn),
+      });
+    }
+
+    const turns: TurnChangeSetDto[] = turnRows.map((t) => ({
+      sessionId: t.sessionId,
+      turnId: t.id,
+      userEventSeq: t.userEventSeq,
+      status: (t.status as TurnChangeSetDto["status"]) || "completed",
+      worktreeId: sess.worktreeId || undefined,
+      isGit,
+      hasSnapshot: Boolean(t.beforeTree && t.afterTree),
+      files: filesByTurn.get(t.id) ?? [],
+      totalAdditions: t.totalAdditions,
+      totalDeletions: t.totalDeletions,
+      startedAt: t.startedAt,
+      endedAt: t.endedAt ?? null,
+    }));
+
+    return { turns };
+  }
+
+  async getTurnFileDiff(
+    projectId: number,
+    sessionId: string,
+    turnId: string,
+    filePath: string,
+    oldPath?: string | null,
+  ): Promise<TurnFileDiffResponseDto> {
+    const sess = this.appDb.db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
+      .get();
+    if (!sess) throw new Error("not_found");
+
+    const turnRow = this.appDb.db
+      .select()
+      .from(sessionTurns)
+      .where(and(eq(sessionTurns.id, turnId), eq(sessionTurns.sessionId, sessionId)))
+      .get();
+    if (!turnRow) throw new Error("not_found");
+
+    const fileRow = this.appDb.db
+      .select()
+      .from(sessionTurnFiles)
+      .where(and(eq(sessionTurnFiles.turnId, turnId), eq(sessionTurnFiles.path, filePath)))
+      .get();
+    if (!fileRow) throw new Error("not_found");
+
+    if (!turnRow.beforeTree || !turnRow.afterTree) {
+      throw new Error("snapshot_unavailable");
+    }
+
+    const cwd = this.projectSvc.resolveWorkspaceDir(projectId, sess.worktreeId || undefined);
+    const detail = await this.shadowGit.readFileDiff(
+      cwd,
+      turnRow.beforeTree,
+      turnRow.afterTree,
+      fileRow.path,
+      {
+        oldPath: oldPath ?? fileRow.oldPath ?? null,
+        status: fileRow.status,
+        isBinary: Boolean(fileRow.isBinary),
+      },
+    );
+    if (!detail) {
+      throw new Error("snapshot_unavailable");
+    }
+
+    return {
+      turnId,
+      path: fileRow.path,
+      oldPath: fileRow.oldPath ?? null,
+      status: fileRow.status,
+      isBinary: detail.isBinary,
+      additions: fileRow.additions,
+      deletions: fileRow.deletions,
+      originalContent: detail.originalContent,
+      modifiedContent: detail.modifiedContent,
+    };
+  }
+
   deleteSession(projectId: number, sessionId: string): boolean {
     const existing = this.appDb.db
       .select()
       .from(sessions)
       .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
       .get();
+    const turnRefs = this.appDb.db
+      .select({ id: sessionTurns.id, workspaceKey: sessionTurns.workspaceKey })
+      .from(sessionTurns)
+      .where(eq(sessionTurns.sessionId, sessionId))
+      .all();
+
     this.stopSession(projectId, sessionId, true);
     if (existing && isAcpBackend(existing.backend)) {
       const boundNativeId = this.resolveBoundNativeSessionId(existing);
@@ -1540,6 +1948,22 @@ export class CodingSessionService {
       .delete(sessions)
       .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
       .returning().all();
+
+    if (turnRefs.length > 0) {
+      const byWorkspace = new Map<string, string[]>();
+      for (const ref of turnRefs) {
+        if (!ref.workspaceKey) continue;
+        let ids = byWorkspace.get(ref.workspaceKey);
+        if (!ids) {
+          ids = [];
+          byWorkspace.set(ref.workspaceKey, ids);
+        }
+        ids.push(ref.id);
+      }
+      for (const [workspaceKey, ids] of byWorkspace.entries()) {
+        void this.shadowGit.deleteTurnRefs(workspaceKey, ids);
+      }
+    }
     return res.length > 0;
   }
 

@@ -13,6 +13,7 @@ import {
   createProjectSession,
   deleteProjectSession,
   getSessionHistory,
+  getSessionTurnsActivity,
   interruptProjectSession,
   listProjectSessions,
   listRecentSessions,
@@ -105,6 +106,8 @@ function historyEntriesFromEvents(sessionId: string, events: NormalizedEvent[]):
         images: event.message.images,
         streaming: false,
         timestamp: event.timestamp || new Date().toISOString(),
+        sequence: event.sequence,
+        turnId: event.turnId,
         model: event.message.model,
         usage: event.message.usage,
       })
@@ -121,12 +124,15 @@ function historyEntriesFromEvents(sessionId: string, events: NormalizedEvent[]):
           durationMs: thinking.durationMs,
           streaming: false,
           timestamp: event.timestamp,
+          sequence: event.sequence,
+          turnId: event.turnId,
         })
       }
       continue
     }
     const entry = entryFromEvent(sessionId, event)
     if (entry) {
+      if (event.turnId && !entry.turnId) entry.turnId = event.turnId
       entries.push(entry)
     }
   }
@@ -243,6 +249,11 @@ export const useSessionsStore = defineStore('sessions', {
     statusFor: (state) => (sessionId: string) => state.streamStatus[sessionId] ?? 'idle',
     progressFor: (state) => (sessionId: string): TurnProgress | null =>
       state.turnProgress[sessionId] ?? null,
+    turnChangesFor: (state) => (sessionId: string): TurnChangeSet[] => {
+      const byTurn = state.turnChangesBySession[sessionId]
+      if (!byTurn) return []
+      return Object.values(byTurn)
+    },
     latestChangesFor: (state) => (sessionId: string): TurnChangeSet | null => {
       const turnId = state.latestTurnIds[sessionId]
       const byTurn = state.turnChangesBySession[sessionId]
@@ -626,10 +637,26 @@ export const useSessionsStore = defineStore('sessions', {
       const cachedSeq = this.lastEventSeq[sessionId]
       const hasCache = Boolean(this.historyLoaded[sessionId]) && typeof cachedSeq === 'number'
       try {
-        const history = await getSessionHistory(projectId, sessionId, {
-          ...(hasCache ? { after: String(cachedSeq) } : {}),
-          includeImages: false,
-        })
+        const [history, activity] = await Promise.all([
+          getSessionHistory(projectId, sessionId, {
+            ...(hasCache ? { after: String(cachedSeq) } : {}),
+            includeImages: false,
+          }),
+          getSessionTurnsActivity(projectId, sessionId).catch(() => null),
+        ])
+        if (activity?.turns) {
+          if (!this.turnChangesBySession[sessionId]) {
+            this.turnChangesBySession[sessionId] = {}
+          }
+          for (const t of activity.turns) {
+            if (!t?.turnId) continue
+            this.turnChangesBySession[sessionId][t.turnId] = {
+              ...t,
+              files: Array.isArray(t.files) ? t.files : [],
+            }
+            this.latestTurnIds[sessionId] = t.turnId
+          }
+        }
         const knownSeqs = new Set<number>(
           (this.eventsBySession[sessionId] ?? []).map((ev) => ev.sequence),
         )

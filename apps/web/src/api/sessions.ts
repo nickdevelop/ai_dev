@@ -297,6 +297,7 @@ export interface NormalizedEvent {
   backend: BackendId
   sequence: number
   timestamp: string
+  turnId?: string
   type: NormalizedEventType
   // True for an event read from the agent's own transcript rather than
   // observed live. Realtime events omit it.
@@ -591,20 +592,70 @@ export interface TurnProgress {
 
 export interface TurnFileChange {
   path: string
+  oldPath?: string | null
   status: string
   additions: number
   deletions: number
+  isBinary?: boolean
   touchedInTurn: boolean
 }
 
 export interface TurnChangeSet {
   sessionId: string
   turnId: string
+  userEventSeq?: number
+  status?: 'running' | 'completed' | 'cancelled' | 'failed'
   worktreeId?: number
   isGit: boolean
+  hasSnapshot?: boolean
   files: TurnFileChange[]
   totalAdditions: number
   totalDeletions: number
+  startedAt?: string
+  endedAt?: string | null
+}
+
+export interface TurnFileDiffResponse {
+  turnId: string
+  path: string
+  oldPath: string | null
+  status: string
+  isBinary: boolean
+  additions: number
+  deletions: number
+  originalContent: string
+  modifiedContent: string
+}
+
+export interface SessionTurnsActivityResponse {
+  turns: TurnChangeSet[]
+}
+
+// GET /api/projects/{id}/sessions/{sessionId}/turns/activity
+export function getSessionTurnsActivity(
+  projectId: number,
+  sessionId: string,
+): Promise<SessionTurnsActivityResponse> {
+  return get<SessionTurnsActivityResponse>(
+    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/turns/activity`,
+  )
+}
+
+// GET /api/projects/{id}/sessions/{sessionId}/turns/{turnId}/diff
+export function getTurnFileDiff(
+  projectId: number,
+  sessionId: string,
+  turnId: string,
+  path: string,
+  oldPath?: string | null,
+): Promise<TurnFileDiffResponse> {
+  const params = new URLSearchParams({ path })
+  if (oldPath) {
+    params.set('oldPath', oldPath)
+  }
+  return get<TurnFileDiffResponse>(
+    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/diff?${params.toString()}`,
+  )
 }
 
 export interface InFlightMessage {

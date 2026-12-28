@@ -21,6 +21,7 @@ export interface ChatEntry {
   durationMs?: number
   timestamp?: string
   sequence?: number
+  turnId?: string
   model?: MessageModel
   usage?: MessageUsage
   callId?: string

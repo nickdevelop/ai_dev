@@ -125,8 +125,43 @@ export const sessionEvents = sqliteTable("session_events", {
     .references(() => sessions.id, { onDelete: "cascade" }),
   sequence: integer("sequence").notNull(),
   type: text("type").notNull(),
+  turnId: text("turn_id").notNull().default(""),
   payloadJson: text("payload_json").notNull(),
   createdAt: text("created_at").notNull(),
+});
+
+export const sessionTurns = sqliteTable("session_turns", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => sessions.id, { onDelete: "cascade" }),
+  userEventSeq: integer("user_event_seq").notNull().default(0),
+  status: text("status").notNull().default("running"),
+  workspaceKey: text("workspace_key").notNull().default(""),
+  beforeTree: text("before_tree").notNull().default(""),
+  afterTree: text("after_tree").notNull().default(""),
+  totalFiles: integer("total_files").notNull().default(0),
+  totalAdditions: integer("total_additions").notNull().default(0),
+  totalDeletions: integer("total_deletions").notNull().default(0),
+  startedAt: text("started_at").notNull(),
+  endedAt: text("ended_at"),
+});
+
+export const sessionTurnFiles = sqliteTable("session_turn_files", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  turnId: text("turn_id")
+    .notNull()
+    .references(() => sessionTurns.id, { onDelete: "cascade" }),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => sessions.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  oldPath: text("old_path"),
+  status: text("status").notNull(),
+  additions: integer("additions").notNull().default(0),
+  deletions: integer("deletions").notNull().default(0),
+  isBinary: integer("is_binary").notNull().default(0),
+  touchedInTurn: integer("touched_in_turn").notNull().default(0),
 });
 
 export const piSessionEntries = sqliteTable("pi_session_entries", {
