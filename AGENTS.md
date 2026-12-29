@@ -12,7 +12,7 @@
 - **运行时与包管理**：Bun `1.5+`（内置 `Bun.serve`、`Bun.spawn`、`Bun.password`、`bun build --compile`），并兼容 Electron 内置 Node.js 22+ 运行时（`ELECTRON_RUN_AS_NODE=1`）
 - **后端（`apps/server`）**：Hono `5.x` + Drizzle ORM `0.45.x` + `node:sqlite`（SQLite WAL）+ Zod `3.25.x` + `croner` + `@tencent-weclaw/weclaw-channel-sdk`
 - **AI 引擎（`apps/server/src/engines/`）**：
-  - 内置引擎（`builtin`）：`@earendil-works/pi-coding-agent@1.11.0`（`pi-code` 原生 `createAgentSession`）+ `@earendil-works/pi-agent-core@1.11.0` + `@earendil-works/pi-ai@1.11.0` + `@earendil-works/pi-mcp@1.11.0`
+  - 内置引擎（`builtin`）：`@earendil-works/pi-coding-agent@1.12.0`（`pi-code` 原生 `createAgentSession`）+ `@earendil-works/pi-agent-core@1.12.0` + `@earendil-works/pi-ai@1.12.0` + `@earendil-works/pi-mcp@1.12.0`
   - 外部 Agent 引擎（`opencode` / `agy`）：`@agentclientprotocol/sdk@2.15.0`（ACP NDJSON over stdio）
 - **前端（`apps/web`）**：Vue `3.5` + TypeScript `5.9` + Vite `8` + Pinia `4` + Vue Router `5` + Element Plus `2.14` + Tailwind CSS `3.4` + Monaco Editor `0.58`
 - **桌面端（`apps/desktop`）**：Electron `34.3`
