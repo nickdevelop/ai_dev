@@ -33,7 +33,6 @@ import { useFileTreeStateStore } from '../../stores/fileTreeState'
 import { useWorkspaceDockStore } from '../../stores/workspaceDock'
 import type { GitInfo } from '../../api/git'
 import { cachedModels } from '../../shared/modelCache'
-import { computeContextUsage } from '../../shared/contextUsage'
 import { ellipsisMiddle, formatTokens } from '../../shared/format'
 import SessionHeader from './pane/SessionHeader.vue'
 import { resolveMarkdownFileTarget } from './rendering/resolveMarkdownFileTarget'
@@ -529,6 +528,7 @@ const {
   refreshModelLimit,
   onModelStatus,
   contextUsage,
+  sessionTokenStats,
   showContextLine,
   contextMain,
   contextDetail,
@@ -1371,6 +1371,7 @@ async function removeSession() {
                 />
                 <ContextUsageMeter
                   :usage="contextUsage"
+                  :session-stats="sessionTokenStats"
                   :context-detail="contextDetail"
                 />
               </template>

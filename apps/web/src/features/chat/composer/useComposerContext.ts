@@ -171,27 +171,36 @@ export function useComposerContext(options: ComposerContextOptions) {
 
   const contextUsage = computed(() =>
     computeContextUsage(
-      options.activeMessages.value,
-      sessions.lifecycleUsage[options.sessionId.value],
       effectiveLimit.value,
+      sessions.sessionContextUsed[options.sessionId.value],
     ),
   )
+  const sessionTokenStats = computed(
+    () => sessions.sessionTokenStats[options.sessionId.value],
+  )
   const showContextLine = computed(
-    () => contextUsage.value.used > 0 || contextUsage.value.limit !== undefined,
+    () =>
+      contextUsage.value.percent !== undefined ||
+      Boolean(contextUsage.value.unknown && contextUsage.value.limit !== undefined),
   )
   const contextMain = computed(() => {
     const usage = contextUsage.value
-    const used = `${usage.estimated ? '~' : ''}${formatTokens(usage.used)}`
-    if (usage.limit === undefined || usage.percent === undefined) return `上下文 ${used}`
+    if (usage.unknown) {
+      return usage.limit !== undefined ? `上下文 --/${formatTokens(usage.limit)}` : '上下文 --'
+    }
+    if (usage.percent === undefined) return ''
+    const used = formatTokens(usage.used)
+    if (usage.limit === undefined) return `上下文 ${used}`
     return `上下文 ${used}/${formatTokens(usage.limit)}（${usage.percent}%）`
   })
   const contextDetail = computed(() => {
-    const parts = contextUsage.value.parts
-    const segments = [`↑${formatTokens(parts.input)}`, `↓${formatTokens(parts.output)}`]
-    if (parts.cacheRead > 0 || parts.cacheWrite > 0) {
-      segments.push(`缓存读${formatTokens(parts.cacheRead)}/写${formatTokens(parts.cacheWrite)}`)
+    const s = sessionTokenStats.value
+    if (!s) return ''
+    const segments = [`↑${formatTokens(s.input)}`, `↓${formatTokens(s.output)}`]
+    if ((s.cacheRead ?? 0) > 0 || (s.cacheWrite ?? 0) > 0) {
+      segments.push(`缓存读${formatTokens(s.cacheRead ?? 0)}/写${formatTokens(s.cacheWrite ?? 0)}`)
     }
-    if (parts.reasoning > 0) segments.push(`推理${formatTokens(parts.reasoning)}`)
+    if ((s.reasoning ?? 0) > 0) segments.push(`推理${formatTokens(s.reasoning ?? 0)}`)
     return segments.join(' ')
   })
   const contextBarClass = computed(() => {
@@ -218,6 +227,7 @@ export function useComposerContext(options: ComposerContextOptions) {
     refreshModelLimit,
     onModelStatus,
     contextUsage,
+    sessionTokenStats,
     showContextLine,
     contextMain,
     contextDetail,

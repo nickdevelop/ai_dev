@@ -34,8 +34,33 @@ export interface PiHistoryMessage {
   text: string;
 }
 
+export interface SessionTokenStats {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+  total: number;
+  cost?: { amount: number; currency: string } | number;
+}
+
+export interface LifecycleEventPayload {
+  state: string;
+  detail?: string;
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    reasoning?: number;
+  };
+  contextLimit?: number;
+  contextUsed?: number | null;
+  sessionStats?: SessionTokenStats;
+}
+
 export interface PiTurnEvent {
-  type: "thinking" | "message" | "tool_call" | "tool_result" | "interaction" | "error";
+  type: "thinking" | "message" | "tool_call" | "tool_result" | "interaction" | "lifecycle" | "error";
   text?: string;
   final?: boolean;
   durationMs?: number;
@@ -56,6 +81,7 @@ export interface PiTurnEvent {
     cacheRead?: number;
     cacheWrite?: number;
   };
+  lifecycle?: LifecycleEventPayload;
   interaction?: {
     id: string;
     kind: "permission" | "form";
@@ -625,6 +651,38 @@ export class PiEngine {
       req.onEvent({ type: "thinking", text, final: true, durationMs });
     };
 
+    const emitContextLifecycle = (usage?: PiRunResult["usage"], forceNullContext = false) => {
+      try {
+        const ctx = session.getContextUsage();
+        const stats = session.getSessionStats();
+        const contextUsed = forceNullContext ? null : ctx ? ctx.tokens : undefined;
+        const contextLimit = ctx?.contextWindow ?? selectedModel.contextWindow;
+        req.onEvent({
+          type: "lifecycle",
+          lifecycle: {
+            state: "usage",
+            ...(usage ? { usage } : {}),
+            ...(typeof contextLimit === "number" && contextLimit > 0 ? { contextLimit } : {}),
+            ...(contextUsed !== undefined ? { contextUsed } : {}),
+            ...(stats
+              ? {
+                  sessionStats: {
+                    input: stats.tokens.input,
+                    output: stats.tokens.output,
+                    cacheRead: stats.tokens.cacheRead,
+                    cacheWrite: stats.tokens.cacheWrite,
+                    total: stats.tokens.total,
+                    ...(typeof stats.cost === "number" ? { cost: stats.cost } : {}),
+                  },
+                }
+              : {}),
+          },
+        });
+      } catch {
+        // Best-effort telemetry: never break a turn if stats projection throws.
+      }
+    };
+
     const unsubscribe = session.subscribe((event) => {
       if (event.type === "message_update") {
         const sub = event.assistantMessageEvent;
@@ -695,6 +753,7 @@ export class PiEngine {
             cacheRead: msg.usage.cacheRead ?? 0,
             cacheWrite: msg.usage.cacheWrite ?? 0,
           };
+          emitContextLifecycle(lastUsage);
         }
       }
     });
@@ -716,6 +775,7 @@ export class PiEngine {
           lines.push("", summary);
         }
         fullText = lines.join("\n");
+        emitContextLifecycle(undefined, true);
         req.onEvent({ type: "message", text: fullText, final: true, model: messageModel });
         return {
           text: fullText,
@@ -726,6 +786,7 @@ export class PiEngine {
       const images = toEngineImageBlocks(req.images);
       await session.prompt(req.prompt, images.length > 0 ? { images } : undefined);
       flushThinking();
+      emitContextLifecycle(lastUsage);
       req.onEvent({ type: "message", text: fullText, final: true, model: messageModel, usage: lastUsage });
       return {
         text: fullText,

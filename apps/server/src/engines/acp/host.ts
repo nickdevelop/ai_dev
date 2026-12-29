@@ -75,6 +75,31 @@ export type AcpNormalizedEmit =
       permission?: { id: string; sessionId: string; action: string; resources: string[]; message?: string };
       form?: { id: string; sessionId: string; title: string; fields?: unknown };
     }
+  | {
+      type: "lifecycle";
+      lifecycle: {
+        state: string;
+        detail?: string;
+        usage?: {
+          input: number;
+          output: number;
+          cacheRead?: number;
+          cacheWrite?: number;
+          reasoning?: number;
+        };
+        contextLimit?: number;
+        contextUsed?: number | null;
+        sessionStats?: {
+          input: number;
+          output: number;
+          cacheRead?: number;
+          cacheWrite?: number;
+          reasoning?: number;
+          total: number;
+          cost?: { amount: number; currency: string } | number;
+        };
+      };
+    }
   | { type: "error"; code?: string; message: string };
 
 export interface AcpRunResult {
@@ -120,6 +145,9 @@ interface AcpSessionHandle {
   commands: AcpAvailableCommand[];
   commandsReady: boolean;
   commandsWaiters: Array<() => void>;
+  lastContextUsed?: number | null;
+  lastContextLimit?: number;
+  lastCost?: { amount: number; currency: string };
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -444,6 +472,61 @@ export class AcpSharedHost {
           this.setHandleCommands(handle, cmds);
         } else if (sessionId && this.earlyCommands.size < MAX_EARLY_COMMANDS) {
           this.earlyCommands.set(sessionId, cmds);
+        }
+        return;
+      }
+
+      if (kind === "usage_update") {
+        if (!handle) return;
+        let hasPatch = false;
+        if (update.used === null) {
+          handle.lastContextUsed = null;
+          hasPatch = true;
+        } else if (typeof update.used === "number" && Number.isFinite(update.used) && update.used >= 0) {
+          handle.lastContextUsed = Math.round(update.used);
+          hasPatch = true;
+        }
+        if (update.size === null) {
+          handle.lastContextLimit = undefined;
+          hasPatch = true;
+        } else if (typeof update.size === "number" && Number.isFinite(update.size) && update.size > 0) {
+          handle.lastContextLimit = Math.round(update.size);
+          hasPatch = true;
+        }
+        const rawCost = update.cost as { amount?: unknown; currency?: unknown } | null | undefined;
+        if (update.cost === null) {
+          handle.lastCost = undefined;
+          hasPatch = true;
+        } else if (
+          rawCost &&
+          typeof rawCost === "object" &&
+          typeof rawCost.amount === "number" &&
+          Number.isFinite(rawCost.amount) &&
+          typeof rawCost.currency === "string" &&
+          rawCost.currency
+        ) {
+          handle.lastCost = { amount: rawCost.amount, currency: rawCost.currency };
+          hasPatch = true;
+        }
+        if (hasPatch && !handle.suppressUpdates && handle.activeTurn) {
+          handle.activeTurn.onEvent({
+            type: "lifecycle",
+            lifecycle: {
+              state: "usage",
+              ...(handle.lastContextUsed !== undefined ? { contextUsed: handle.lastContextUsed } : {}),
+              ...(handle.lastContextLimit !== undefined ? { contextLimit: handle.lastContextLimit } : {}),
+              ...(handle.lastCost !== undefined
+                ? {
+                    sessionStats: {
+                      input: 0,
+                      output: 0,
+                      total: handle.lastContextUsed ?? 0,
+                      cost: handle.lastCost,
+                    },
+                  }
+                : {}),
+            },
+          });
         }
         return;
       }

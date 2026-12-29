@@ -114,6 +114,7 @@ export const sessions = sqliteTable("sessions", {
   createdByTool: text("created_by_tool").notNull().default(""),
   roleId: integer("role_id").notNull().default(0),
   mcpTagsJson: text("mcp_tags_json").notNull().default("[]"),
+  usageSnapshotJson: text("usage_snapshot_json").notNull().default(""),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

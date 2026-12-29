@@ -135,6 +135,28 @@ export interface NormalizedEvent {
     metadata?: { files?: FileDiffInfo[] };
   };
   error?: { code?: string; message: string };
+  lifecycle?: {
+    state: string;
+    detail?: string;
+    usage?: {
+      input: number;
+      output: number;
+      cacheRead?: number;
+      cacheWrite?: number;
+      reasoning?: number;
+    };
+    contextLimit?: number;
+    contextUsed?: number | null;
+    sessionStats?: {
+      input: number;
+      output: number;
+      cacheRead?: number;
+      cacheWrite?: number;
+      reasoning?: number;
+      total: number;
+      cost?: { amount: number; currency: string } | number;
+    };
+  };
   turn?: { id: string; phase: "started" | "ended"; outcome?: "completed" | "cancelled" | "failed" };
   interaction?: {
     id: string;
@@ -158,6 +180,32 @@ export interface NormalizedEvent {
   };
 }
 
+export interface SessionUsageSnapshot {
+  contextUsed?: number | null;
+  contextLimit?: number;
+  sessionStats?: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    reasoning?: number;
+    total: number;
+    cost?: { amount: number; currency: string } | number;
+  };
+  updatedAt?: string;
+}
+
+function parseUsageSnapshotJson(raw?: string | null): SessionUsageSnapshot | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    return parsed as SessionUsageSnapshot;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface AgentSessionDto {
   id: string;
   projectId: number;
@@ -179,6 +227,7 @@ export interface AgentSessionDto {
   createdByTool?: string;
   roleId?: number;
   mcpTags?: string[];
+  usageSnapshot?: SessionUsageSnapshot;
   capabilities: Capabilities;
   createdAt: string;
   updatedAt: string;
@@ -515,6 +564,9 @@ export class CodingSessionService {
       ...(row.createdByTool ? { createdByTool: row.createdByTool } : {}),
       ...(row.roleId ? { roleId: row.roleId } : {}),
       mcpTags: parseMcpTagsJson(row.mcpTagsJson),
+      ...(parseUsageSnapshotJson(row.usageSnapshotJson)
+        ? { usageSnapshot: parseUsageSnapshotJson(row.usageSnapshotJson) }
+        : {}),
       capabilities: getBackendCapabilities(row.backend),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -865,6 +917,32 @@ export class CodingSessionService {
         .run();
     }
 
+    if (event.type === "lifecycle" && event.lifecycle) {
+      const lc = event.lifecycle;
+      const hasContextUsed = lc.contextUsed !== undefined;
+      const hasContextLimit = typeof lc.contextLimit === "number" && lc.contextLimit > 0;
+      const hasSessionStats = lc.sessionStats !== undefined;
+      if (hasContextUsed || hasContextLimit || hasSessionStats) {
+        const existingRow = this.appDb.db
+          .select({ usageSnapshotJson: sessions.usageSnapshotJson })
+          .from(sessions)
+          .where(eq(sessions.id, sessionRow.id))
+          .get();
+        const next: SessionUsageSnapshot = {
+          ...(parseUsageSnapshotJson(existingRow?.usageSnapshotJson) ?? {}),
+        };
+        if (hasContextUsed) next.contextUsed = lc.contextUsed;
+        if (hasContextLimit) next.contextLimit = lc.contextLimit;
+        if (hasSessionStats) next.sessionStats = lc.sessionStats;
+        next.updatedAt = event.timestamp;
+        this.appDb.db
+          .update(sessions)
+          .set({ usageSnapshotJson: JSON.stringify(next) })
+          .where(eq(sessions.id, sessionRow.id))
+          .run();
+      }
+    }
+
     this.bus.publish("sessions", sessionRow.id, event.type, event);
     const listeners = this.eventListeners.get(sessionRow.id);
     if (listeners && listeners.size > 0) {
@@ -1165,9 +1243,20 @@ export class CodingSessionService {
       nextCursor = events.length > 0 ? String(events[0]!.sequence) : undefined;
     }
 
-    return nextCursor
-      ? { events, truncated, hasMore, nextCursor }
-      : { events, truncated, hasMore };
+    const usageRow = this.appDb.db
+      .select({ usageSnapshotJson: sessions.usageSnapshotJson })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    const usageSnapshot = parseUsageSnapshotJson(usageRow?.usageSnapshotJson);
+
+    return {
+      events,
+      truncated,
+      hasMore,
+      ...(nextCursor ? { nextCursor } : {}),
+      ...(usageSnapshot ? { usageSnapshot } : {}),
+    };
   }
 
   private loadPiHistory(sessionId: string): PiHistoryMessage[] {
@@ -1531,6 +1620,12 @@ export class CodingSessionService {
                 },
                 false,
               );
+            } else if (ev.type === "lifecycle") {
+              this.appendAndPublish(
+                sessionRow,
+                { type: "lifecycle", turnId, lifecycle: ev.lifecycle },
+                false,
+              );
             } else if (ev.type === "error") {
               this.appendAndPublish(sessionRow, {
                 type: "error",
@@ -1628,6 +1723,12 @@ export class CodingSessionService {
               this.appendAndPublish(
                 sessionRow,
                 { type: "interaction", turnId, interaction: ev.interaction },
+                false,
+              );
+            } else if (ev.type === "lifecycle" && ev.lifecycle) {
+              this.appendAndPublish(
+                sessionRow,
+                { type: "lifecycle", turnId, lifecycle: ev.lifecycle },
                 false,
               );
             }

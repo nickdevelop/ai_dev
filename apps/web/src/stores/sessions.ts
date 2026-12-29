@@ -33,6 +33,8 @@ import {
   type MessageModel,
   type MessagePayload,
   type MessageUsage,
+  type SessionTokenStats,
+  type SessionUsageSnapshot,
   type NormalizedEvent,
   type PlatformCommand,
   type SendMessageBody,
@@ -219,6 +221,11 @@ export const useSessionsStore = defineStore('sessions', {
     // Dynamic context limits per session, reported by the backend (e.g. from
     // projections or context events). Cleared with the session.
     sessionContextLimits: {} as Record<string, number>,
+    // Authoritative current context token usage reported directly by the engine.
+    // null explicitly indicates unknown (e.g. right after /compact).
+    sessionContextUsed: {} as Record<string, number | null>,
+    // Cumulative session token & cost stats reported on lifecycle events.
+    sessionTokenStats: {} as Record<string, SessionTokenStats>,
     // Server-projected semantic progress for the current/latest turn per session.
     turnProgress: {} as Record<string, TurnProgress>,
     // Server-projected file change sets keyed by sessionId -> turnId.
@@ -394,6 +401,7 @@ export const useSessionsStore = defineStore('sessions', {
         const list = await listProjectSessions(projectId)
         if (latestListRequestByProject.get(projectId) !== request) return
         this.recordTurns(list.sessions)
+        this.hydrateUsageSnapshots(list.sessions)
         if (this.projectId === projectId) this.sessions = list.sessions
         this.sessionsByProject[projectId] = list.sessions
         this.error = ''
@@ -419,6 +427,7 @@ export const useSessionsStore = defineStore('sessions', {
         const list = await listProjectSessions(projectId)
         if (latestListRequestByProject.get(projectId) !== request) return
         this.recordTurns(list.sessions)
+        this.hydrateUsageSnapshots(list.sessions)
         this.sessionsByProject[projectId] = list.sessions
         if (this.projectId !== projectId) return
         this.sessions = list.sessions
@@ -530,6 +539,8 @@ export const useSessionsStore = defineStore('sessions', {
       delete this.lifecycleUsage[sessionId]
       delete this.commandsBySession[sessionId]
       delete this.sessionContextLimits[sessionId]
+      delete this.sessionContextUsed[sessionId]
+      delete this.sessionTokenStats[sessionId]
       delete this.sessionTurns[sessionId]
       delete this.turnProgress[sessionId]
       delete this.turnChangesBySession[sessionId]
@@ -598,6 +609,8 @@ export const useSessionsStore = defineStore('sessions', {
       delete this.historyOlderLoading[sessionId]
       delete this.historyOlderError[sessionId]
       delete this.lifecycleUsage[sessionId]
+      delete this.sessionContextUsed[sessionId]
+      delete this.sessionTokenStats[sessionId]
       delete this.commandsBySession[sessionId]
       delete this.turnProgress[sessionId]
       delete this.turnChangesBySession[sessionId]
@@ -645,6 +658,9 @@ export const useSessionsStore = defineStore('sessions', {
           }),
           getSessionTurnsActivity(projectId, sessionId).catch(() => null),
         ])
+        if (history.usageSnapshot) {
+          this.applyUsageSnapshot(sessionId, history.usageSnapshot)
+        }
         if (activity?.turns) {
           if (!this.turnChangesBySession[sessionId]) {
             this.turnChangesBySession[sessionId] = {}
@@ -972,15 +988,48 @@ export const useSessionsStore = defineStore('sessions', {
       }
     },
 
+    applyUsageSnapshot(sessionId: string, snapshot: SessionUsageSnapshot | undefined) {
+      if (!snapshot) return
+      if (snapshot.contextUsed !== undefined) {
+        this.sessionContextUsed[sessionId] = snapshot.contextUsed
+        if (snapshot.contextUsed === null) {
+          delete this.lifecycleUsage[sessionId]
+        }
+      }
+      if (typeof snapshot.contextLimit === 'number' && snapshot.contextLimit > 0) {
+        this.sessionContextLimits[sessionId] = snapshot.contextLimit
+      }
+      if (snapshot.sessionStats) {
+        this.sessionTokenStats[sessionId] = snapshot.sessionStats
+      }
+    },
+
+    hydrateUsageSnapshots(sessions: AgentSession[]) {
+      for (const session of sessions) {
+        if (session.usageSnapshot) {
+          this.applyUsageSnapshot(session.id, session.usageSnapshot)
+        }
+      }
+    },
+
     applyLifecycle(sessionId: string, event: NormalizedEvent) {
       const state = event.lifecycle?.state
       // A turn-level usage report is the freshest context anchor: it arrives
       // after the turn's messages, so it overrides any message anchor.
+      if (event.lifecycle?.contextUsed !== undefined) {
+        this.sessionContextUsed[sessionId] = event.lifecycle.contextUsed
+        if (event.lifecycle.contextUsed === null) {
+          delete this.lifecycleUsage[sessionId]
+        }
+      }
       if (event.lifecycle?.usage) {
         this.lifecycleUsage[sessionId] = event.lifecycle.usage
       }
       if (event.lifecycle?.contextLimit && event.lifecycle.contextLimit > 0) {
         this.sessionContextLimits[sessionId] = event.lifecycle.contextLimit
+      }
+      if (event.lifecycle?.sessionStats) {
+        this.sessionTokenStats[sessionId] = event.lifecycle.sessionStats
       }
       if (state === 'stopped') {
         this.setStatus(sessionId, 'stopped')

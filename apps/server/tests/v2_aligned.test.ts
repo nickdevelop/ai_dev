@@ -1823,7 +1823,7 @@ rl.on("line", (line) => {
       const versionRow = upgraded.sqlite
         .query<{ user_version: number }, []>("PRAGMA user_version;")
         .get();
-      expect(Number(versionRow?.user_version)).toBe(6);
+      expect(Number(versionRow?.user_version)).toBe(7);
 
       const sessionCols = upgraded.sqlite
         .query<{ name: string }, []>("PRAGMA table_info(sessions);")
@@ -1834,6 +1834,7 @@ rl.on("line", (line) => {
       expect(sessionCols).toContain("created_by_tool");
       expect(sessionCols).toContain("role_id");
       expect(sessionCols).toContain("mcp_tags_json");
+      expect(sessionCols).toContain("usage_snapshot_json");
 
       const groupTaskCols = upgraded.sqlite
         .query<{ name: string }, []>("PRAGMA table_info(group_tasks);")

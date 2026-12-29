@@ -50,6 +50,7 @@ export interface AgentSession {
   createdByTool?: string
   roleId?: number
   mcpTags?: string[]
+  usageSnapshot?: SessionUsageSnapshot
   capabilities: Capabilities
   createdAt: string
   updatedAt: string
@@ -255,6 +256,16 @@ export interface ErrorPayload {
   message: string
 }
 
+export interface SessionTokenStats {
+  input: number
+  output: number
+  cacheRead?: number
+  cacheWrite?: number
+  reasoning?: number
+  total: number
+  cost?: { amount: number; currency: string } | number
+}
+
 export interface LifecyclePayload {
   state: string
   detail?: string
@@ -264,6 +275,12 @@ export interface LifecyclePayload {
   // Dynamic context window in tokens reported by the backend (e.g. from session
   // projections or context events).
   contextLimit?: number
+  // Authoritative current context token usage reported directly by the engine
+  // (Pi getContextUsage / ACP usage_update). null means unknown (e.g. right
+  // after /compact before the next LLM response).
+  contextUsed?: number | null
+  // Cumulative session token and cost statistics.
+  sessionStats?: SessionTokenStats
 }
 
 // Mirrors agents.TurnPayload: a turn boundary. The started and ended events of
@@ -331,11 +348,19 @@ export interface NormalizedEvent {
 
 // Mirrors #/components/schemas/AgentSessionHistory: the session's prior turns,
 // oldest first, and whether older events were left out.
+export interface SessionUsageSnapshot {
+  contextUsed?: number | null
+  contextLimit?: number
+  sessionStats?: SessionTokenStats
+  updatedAt?: string
+}
+
 export interface SessionHistory {
   events: NormalizedEvent[]
   truncated: boolean
   hasMore: boolean
   nextCursor?: string
+  usageSnapshot?: SessionUsageSnapshot
 }
 
 export interface SessionHistoryOptions {

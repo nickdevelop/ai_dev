@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_by_tool TEXT NOT NULL DEFAULT '',
   role_id INTEGER NOT NULL DEFAULT 0,
   mcp_tags_json TEXT NOT NULL DEFAULT '[]',
+  usage_snapshot_json TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -712,6 +713,16 @@ const DB_MIGRATIONS: DbMigration[] = [
         );
         CREATE INDEX IF NOT EXISTS idx_session_turn_files_turn ON session_turn_files(turn_id);
       `);
+    },
+  },
+  {
+    version: 7,
+    name: "add_session_usage_snapshot",
+    up: (raw) => {
+      const cols = getColumnNames(raw, "sessions");
+      if (!cols.has("usage_snapshot_json")) {
+        raw.exec("ALTER TABLE sessions ADD COLUMN usage_snapshot_json TEXT NOT NULL DEFAULT '';");
+      }
     },
   },
 ];
