@@ -45,6 +45,8 @@ import {
 } from "./modules/sessions/routes.ts";
 import { CodingSessionService } from "./modules/sessions/service.ts";
 import { createSettingsRoutes } from "./modules/settings/routes.ts";
+import { createSkillsRoutes } from "./modules/skills/routes.ts";
+import { SkillsService } from "./modules/skills/service.ts";
 
 export interface CreateAppOptions {
   dataDir: string;
@@ -67,6 +69,7 @@ export interface AppRuntime {
   chats: PureChatService;
   mcp: McpService;
   knowledge: KnowledgeService;
+  skills: SkillsService;
   memory: MemoryService;
   roles: RoleService;
   groups: GroupService;
@@ -91,6 +94,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   const mcp = new McpService(appDb, cipher);
 
   const knowledge = new KnowledgeService(appDb, projects, options.dataDir, "builtin");
+  const skills = new SkillsService(options.homeDir, projects, "builtin");
   const memory = new MemoryService(appDb, models, projects, options.fetcher);
   const roles = new RoleService(appDb);
   roles.setMcpHooks({
@@ -179,6 +183,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
   app.route("/api/mcp", createMcpRoutes(mcp));
   app.route("/api/prompts", createPromptsRoutes(appDb));
   app.route("/api/knowledge", createKnowledgeRoutes(knowledge));
+  app.route("/api/skills", createSkillsRoutes(skills));
   app.route("/api/memories", createMemoryRoutes(memory));
   app.route("/api/settings/memory", createMemorySettingsRoutes(memory));
   app.route("/api/roles", createRoleRoutes(roles));
@@ -230,6 +235,7 @@ export function createApp(options: CreateAppOptions): AppRuntime {
     chats,
     mcp,
     knowledge,
+    skills,
     memory,
     roles,
     groups,

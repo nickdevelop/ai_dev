@@ -63,6 +63,13 @@ apps/web/src/
 - **无头状态保活**：多会话运行态、待审批交互（`interactions`）与标签池（`openTabs`）由 Store 驱动，不得依赖组件挂载状态来维持 SSE 订阅；会话离开 `openTabs` 时统一触发退订与缓存回收。
 - **草稿持久化**：用户在会话输入框的未发送内容与代码评论卡片统一通过 `useDraftsStore` 托管，切换项目或标签不丢内容。
 
+### 3.3 `<KeepAlive>` 缓存与弹出层（Drawer / Dialog）规范
+中栏 `CenterStage` 使用 `<KeepAlive :max="10">` 缓存高频页面（见 `apps/web/src/features/workspace/AppShell.vue`）。新增或改造多子路由模块、右侧抽屉或全局弹窗时必须遵守以下三条铁律：
+
+1. **`<KeepAlive>` 路由归并规则**：同一业务模块下的多个子路由（如列表页与详情页）必须在 `AppShell.vue` 的 `routeViewKey` 中归并到同一个常量 key（例如 `mcp-workbench`、`knowledge-workbench`、`tasks-workbench`、`org-workbench`、`chat-workbench`），防止切换子路由时残留多个并行存活的组件实例。
+2. **失活态禁止弹出 `append-to-body` 覆盖层**：位于 `<KeepAlive>` 内的 `el-drawer` / `el-dialog` 若启用了 `append-to-body` 且绑定了 Pinia Store 的开关状态，必须维护本地 `isActive`（默认 `true`，在 `onActivated` 置 `true`、`onDeactivated` 置 `false`），并使用 `:model-value="isActive && store.xxxOpen"`，杜绝失活实例并发弹出导致多层 `.el-overlay` 遮罩叠加。
+3. **抽屉全局样式统一位置**：需要覆盖 Element Plus `.el-drawer` 容器或 `.el-drawer__body`（如全高、零内边距、左边框、`max-width: 100vw`）时，样式必须集中写在 `apps/web/src/theme/element-tokens.css`（因为 `append-to-body` 节点不在组件 `<style scoped>` 作用域内），并在对应抽屉组件顶部用注释标明该样式依赖；复用现有组件前须先检索其 class 全局引用与 props 定义。
+
 ---
 
 ## 4. API 调用与实时流规范

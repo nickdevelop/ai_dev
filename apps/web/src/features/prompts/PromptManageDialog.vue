@@ -5,6 +5,8 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { describeApiError } from '../../api/client'
 import type { Prompt } from '../../api/prompts'
 import EntityFormDialog from '../../shared/components/EntityFormDialog.vue'
+import MarkdownPreview from '../../shared/components/MarkdownPreview.vue'
+import CodeView from '../files/CodeView.vue'
 import { usePromptsStore } from '../../stores/prompts'
 
 const props = defineProps<{
@@ -21,6 +23,8 @@ const promptsStore = usePromptsStore()
 
 const formRef = ref<FormInstance>()
 const saving = ref(false)
+const contentMode = ref<'source' | 'preview'>('source')
+const codeViewRef = ref<InstanceType<typeof CodeView> | null>(null)
 
 const form = reactive({
   name: props.prompt?.name ?? '',
@@ -124,20 +128,63 @@ async function submit() {
           <template #label>
             <div class="flex items-center justify-between w-full">
               <span>提示词内容</span>
-              <span class="entity-field-hint font-mono">{{ form.content.length }} 字</span>
+              <div class="prompt-content-tools">
+                <el-segmented
+                  v-model="contentMode"
+                  size="small"
+                  :options="[
+                    { label: '源码', value: 'source' },
+                    { label: '预览', value: 'preview' },
+                  ]"
+                />
+                <span class="entity-field-hint font-mono">{{ form.content.length }} 字</span>
+              </div>
             </div>
           </template>
-          <el-input
-            v-model="form.content"
-            type="textarea"
-            :rows="9"
-            resize="vertical"
-            placeholder="输入提示词正文，例如：请对以下代码进行审查，并指出潜在缺陷与优化建议。"
-            class="entity-mono-input"
-            data-test="prompt-content-input"
-          />
+          <div class="prompt-editor-box" data-test="prompt-content-input">
+            <CodeView
+              v-if="contentMode === 'source'"
+              ref="codeViewRef"
+              :content="form.content"
+              file-path="prompt.md"
+              :editable="true"
+              :saving="saving"
+              :hide-floating-badges="true"
+              @content-change="form.content = $event"
+              @save="submit"
+            />
+            <div v-else class="prompt-editor-preview">
+              <MarkdownPreview :content="form.content || '（正文为空）'" />
+            </div>
+          </div>
         </el-form-item>
       </div>
     </el-form>
   </EntityFormDialog>
 </template>
+
+<style scoped>
+.prompt-content-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.prompt-editor-box {
+  width: 100%;
+  height: 280px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+}
+
+.prompt-editor-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+</style>

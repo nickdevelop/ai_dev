@@ -89,7 +89,7 @@ function handleServerSaved() {
           <h1 class="page-title">MCP 与技能</h1>
         </div>
         <p class="page-subtitle">
-          统一聚合平台内置能力与外部 MCP 服务，提供网关入口、Agent 同步与三层技能目录说明
+          统一聚合平台内置能力与外部 MCP 服务，提供网关入口、Agent 同步与用户级技能库管理
         </p>
       </div>
       <div class="page-header-actions">

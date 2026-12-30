@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Document, MagicStick, Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -19,6 +19,7 @@ const sessionsStore = useSessionsStore()
 const agentsStore = useAgentsStore()
 
 const activeSessionId = ref<string | null>(null)
+const isActive = ref(true)
 const creatingNew = ref(false)
 const draftText = ref('')
 const selectedModel = ref('')
@@ -85,6 +86,14 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('click', onWindowClick)
+})
+
+onActivated(() => {
+  isActive.value = true
+})
+
+onDeactivated(() => {
+  isActive.value = false
 })
 
 async function loadOrganizerSessions() {
@@ -227,8 +236,9 @@ async function submitNewSession(overrideText?: string) {
 </script>
 
 <template>
+  <!-- Global .kb-organizer-drawer overrides live in apps/web/src/theme/element-tokens.css -->
   <el-drawer
-    :model-value="store.aiDrawerOpen"
+    :model-value="isActive && store.aiDrawerOpen"
     size="520px"
     direction="rtl"
     :with-header="false"

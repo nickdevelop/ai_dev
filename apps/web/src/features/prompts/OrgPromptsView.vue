@@ -10,9 +10,11 @@ import { CopyDocument, Delete, Edit, EditPen, Plus, Search } from '@element-plus
 import { formatListTime } from '../../shared/format'
 import { usePromptsStore } from '../../stores/prompts'
 import type { Prompt, PromptType } from '../../api/prompts'
+import { describeApiError } from '../../api/client'
 import { PromptManageDialog } from './index'
 import ListEmptyState from '../../shared/components/ListEmptyState.vue'
 import MarkdownPreview from '../../shared/components/MarkdownPreview.vue'
+import CodeView from '../files/CodeView.vue'
 
 type PromptFilter = 'all' | 'role' | 'flow'
 
@@ -35,6 +37,9 @@ const selectedId = ref<number | null>(null)
 const previewMode = ref<'preview' | 'source'>('source')
 const showEditDialog = ref(false)
 const editingPrompt = ref<Prompt | null>(null)
+const codeViewRef = ref<InstanceType<typeof CodeView> | null>(null)
+const draftContent = ref('')
+const savingInline = ref(false)
 
 onMounted(async () => {
   if (promptsStore.prompts.length === 0) {
@@ -90,6 +95,76 @@ const activePrompt = computed<Prompt | null>(() => {
   if (!selectedId.value) return null
   return filteredPrompts.value.find((p) => p.id === selectedId.value) ?? null
 })
+
+const isDirty = computed(() => {
+  if (!activePrompt.value) return false
+  return draftContent.value !== (activePrompt.value.content ?? '')
+})
+
+watch(
+  () => [activePrompt.value?.id, activePrompt.value?.content],
+  ([nextId, nextContent], prev) => {
+    const prevId = prev?.[0]
+    if (nextId !== prevId || !isDirty.value) {
+      draftContent.value = typeof nextContent === 'string' ? nextContent : ''
+    }
+  },
+  { immediate: true },
+)
+
+async function confirmDiscardIfDirty(): Promise<boolean> {
+  if (!isDirty.value) return true
+  try {
+    await ElMessageBox.confirm(
+      `提示词「${activePrompt.value?.name ?? ''}」有未保存的源码修改，继续操作将丢失这些更改，确定继续吗？`,
+      '放弃未保存修改',
+      {
+        confirmButtonText: '放弃并继续',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function selectPrompt(id: number) {
+  if (id === selectedId.value) return
+  if (!(await confirmDiscardIfDirty())) return
+  selectedId.value = id
+}
+
+async function saveInlineContent(contentOverride?: string) {
+  const prompt = activePrompt.value
+  if (!prompt || savingInline.value) return
+  const nextContent =
+    contentOverride !== undefined
+      ? contentOverride
+      : previewMode.value === 'source' && codeViewRef.value
+        ? codeViewRef.value.getDraftContent()
+        : draftContent.value
+  if (nextContent === (prompt.content ?? '')) return
+
+  savingInline.value = true
+  try {
+    const saved = await promptsStore.updatePrompt(prompt.id, {
+      name: prompt.name,
+      type: prompt.type,
+      description: prompt.description,
+      content: nextContent,
+    })
+    if (saved) {
+      draftContent.value = saved.content ?? ''
+      ElMessage.success(`已保存「${saved.name}」`)
+    }
+  } catch (err) {
+    ElMessage.error(describeApiError(err, '保存提示词失败'))
+  } finally {
+    savingInline.value = false
+  }
+}
 
 function syncRouteState() {
   if (route.query.action === 'new') {
@@ -260,7 +335,7 @@ const emptyState = computed<'loading' | 'filtered' | 'empty'>(() => {
               class="prompt-item"
               :class="{ 'is-active': activePrompt?.id === item.id }"
               :data-test="`prompt-item-${item.id}`"
-              @click="selectedId = item.id"
+              @click="selectPrompt(item.id)"
             >
               <div class="prompt-item-top">
                 <span class="prompt-item-name" :data-test="`prompt-name-${item.id}`">
@@ -291,6 +366,7 @@ const emptyState = computed<'loading' | 'filtered' | 'empty'>(() => {
               <div class="prompt-detail-meta">
                 <div class="prompt-detail-title-row">
                   <h2 class="prompt-detail-title">{{ activePrompt.name }}</h2>
+                  <span v-if="isDirty" class="prompt-dirty-dot" title="有未保存修改" />
                   <el-tag
                     :class="['entity-chip', 'entity-chip--' + activePrompt.type]"
                     effect="light"
@@ -316,11 +392,21 @@ const emptyState = computed<'loading' | 'filtered' | 'empty'>(() => {
                     { label: '预览', value: 'preview' },
                   ]"
                 />
+                <el-button
+                  size="small"
+                  type="primary"
+                  :disabled="!isDirty"
+                  :loading="savingInline"
+                  data-test="prompt-inline-save-btn"
+                  @click="saveInlineContent()"
+                >
+                  保存
+                </el-button>
                 <el-button size="small" :icon="CopyDocument" @click="copyPromptBody(activePrompt)">
                   复制
                 </el-button>
-                <el-button size="small" type="primary" :icon="Edit" @click="openEditDialog(activePrompt)">
-                  编辑
+                <el-button size="small" :icon="Edit" @click="openEditDialog(activePrompt)">
+                  属性
                 </el-button>
                 <el-button size="small" :icon="Delete" @click="removePrompt(activePrompt)">
                   删除
@@ -328,10 +414,21 @@ const emptyState = computed<'loading' | 'filtered' | 'empty'>(() => {
               </div>
             </header>
 
-            <div class="prompt-detail-body">
-              <pre v-if="previewMode === 'source'" class="prompt-source code-pre font-mono">{{ activePrompt.content || '（正文为空）' }}</pre>
+            <div class="prompt-detail-body" :class="{ 'is-source': previewMode === 'source' }">
+              <CodeView
+                v-if="previewMode === 'source'"
+                ref="codeViewRef"
+                :key="activePrompt.id"
+                :content="draftContent"
+                :file-path="`${activePrompt.name || 'prompt'}.md`"
+                :editable="true"
+                :saving="savingInline"
+                :hide-floating-badges="true"
+                @content-change="draftContent = $event"
+                @save="saveInlineContent($event)"
+              />
               <div v-else class="prompt-preview">
-                <MarkdownPreview :content="activePrompt.content || '（正文为空）'" />
+                <MarkdownPreview :content="draftContent || '（正文为空）'" />
               </div>
             </div>
           </template>
@@ -589,6 +686,14 @@ const emptyState = computed<'loading' | 'filtered' | 'empty'>(() => {
   gap: 6px;
 }
 
+.prompt-dirty-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex: none;
+}
+
 .prompt-detail-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -596,18 +701,11 @@ const emptyState = computed<'loading' | 'filtered' | 'empty'>(() => {
   padding: 16px;
 }
 
-.prompt-source {
-  margin: 0;
-  min-height: 100%;
-  padding: 12px 14px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: var(--text-size-12);
-  line-height: 1.65;
-  color: var(--color-text);
-  background: var(--color-surface-muted);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+.prompt-detail-body.is-source {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .prompt-preview {

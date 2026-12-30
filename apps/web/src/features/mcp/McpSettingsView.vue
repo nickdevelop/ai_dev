@@ -19,6 +19,7 @@ import McpToolList from './McpToolList.vue'
 import McpToolEditDialog from './McpToolEditDialog.vue'
 import McpToolSchemaDialog from './McpToolSchemaDialog.vue'
 import McpTagManagerDialog from './McpTagManagerDialog.vue'
+import SkillsLibraryPanel from './skills/SkillsLibraryPanel.vue'
 import { useMcpStore } from '../../stores/mcp'
 import type { McpServer, McpToolSummary } from '../../api/mcp'
 
@@ -78,8 +79,8 @@ const SECTION_META: Record<McpSection, { title: string; desc: string }> = {
     desc: '所有已启用的编码 Agent 会自动挂载平台统一网关（dev_platform）；无原生 MCP 配置文件的后端如实标记为不支持。',
   },
   skills: {
-    title: '技能库与发现作用域',
-    desc: '只读展示平台三层技能目录契约与不同 Agent 后端的可见性边界。',
+    title: '技能库',
+    desc: '管理本机用户级技能目录（~/.agents/skills/ 与 ~/.agents/skills-disabled/），支持新建、树形编辑、AI 技能助手、启停与删除。',
   },
   builtin: {
     title: '平台内置 MCP 能力',
@@ -112,55 +113,6 @@ const toolEnabledFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 const editingToolCtx = ref<{ server: McpServer; tool: McpToolSummary } | null>(null)
 const inspectingToolCtx = ref<{ serverName: string; tool: McpToolSummary } | null>(null)
 const showToolSchemaDialog = ref(false)
-
-// Skills read-only architecture docs
-interface SkillLayer {
-  id: string
-  label: string
-  scopeTag: string
-  path: string
-  visibility: string
-  summary: string
-  commandHint: string
-  note: string
-}
-
-const skillLayers: SkillLayer[] = [
-  {
-    id: 'project',
-    label: '项目级技能目录',
-    scopeTag: '项目级',
-    path: '.skills/<skill-name>/SKILL.md',
-    visibility: '当前项目内可见（参与斜杠补全）',
-    summary: '随代码仓库版本化的团队约定、发布门禁与排障流程技能。',
-    commandHint: '/<skill-name>',
-    note: '所有已接入该项目的 Agent 均可从项目根目录发现并补全。',
-  },
-  {
-    id: 'user',
-    label: '用户级技能目录',
-    scopeTag: '用户级',
-    path: '~/.agents/skills/<skill-name>/SKILL.md',
-    visibility: '跨项目对所有 Agent 可见（参与斜杠补全）',
-    summary: '个人常用工具、图表规范与通用工程习惯技能。',
-    commandHint: '/<skill-name>',
-    note: '未提供原生命令列表的后端也会自动从该目录补全斜杠技能。',
-  },
-  {
-    id: 'platform',
-    label: '平台级技能目录',
-    scopeTag: '平台级',
-    path: '<dataDir>/skills/<skill-name>/SKILL.md',
-    visibility: '仅内置 Agent 可见（系统提示词注入）',
-    summary: '平台内置托管的专有技能资产。',
-    commandHint: '内置 Agent 自动读取',
-    note: '不会向外部 Agent 暴露斜杠补全，避免产生无法解析的幽灵命令。',
-  },
-]
-const selectedSkillLayerId = ref<string>('project')
-const activeSkillLayer = computed(
-  () => skillLayers.find((s) => s.id === selectedSkillLayerId.value) ?? skillLayers[0],
-)
 
 watch(
   () => mcpStore.overview,
@@ -1119,77 +1071,9 @@ function statusDotClass(status: string): string {
       </section>
     </div>
 
-    <!-- ========== 5. 技能库（三层作用域只读说明） ========== -->
+    <!-- ========== 5. 技能库（用户级技能管理工作台） ========== -->
     <div v-else-if="activeSection === 'skills'" class="page-list-body">
-      <section class="services-split surface-card surface-card--flush" data-test="mcp-skills-panel">
-        <aside class="services-left">
-          <div class="services-left-head">
-            <span class="skills-left-title">三层技能发现目录</span>
-          </div>
-          <div class="services-list">
-            <button
-              v-for="layer in skillLayers"
-              :key="layer.id"
-              type="button"
-              class="service-item"
-              :class="{ 'is-active': activeSkillLayer.id === layer.id }"
-              @click="selectedSkillLayerId = layer.id"
-            >
-              <div class="service-item-top">
-                <span class="service-item-name">{{ layer.label }}</span>
-                <el-tag effect="light" disable-transitions>{{ layer.scopeTag }}</el-tag>
-              </div>
-              <div class="service-item-sub font-mono">{{ layer.path }}</div>
-            </button>
-          </div>
-        </aside>
-
-        <div class="services-right">
-          <header class="service-detail-head">
-            <div class="service-detail-meta">
-              <div class="service-detail-title-row">
-                <h2 class="service-detail-title">{{ activeSkillLayer.label }}</h2>
-                <el-tag effect="light" disable-transitions>{{ activeSkillLayer.scopeTag }}</el-tag>
-                <el-tag type="info" effect="plain" disable-transitions>只读契约</el-tag>
-              </div>
-              <p class="service-detail-desc">{{ activeSkillLayer.visibility }}</p>
-            </div>
-            <el-button
-              size="small"
-              :icon="CopyDocument"
-              @click="copyText(activeSkillLayer.path, '技能目录路径')"
-            >
-              复制路径
-            </el-button>
-          </header>
-
-          <div class="skills-detail-body">
-            <div class="skills-info-grid">
-              <div class="skills-info-card">
-                <span class="skills-info-label">目录约定</span>
-                <code class="font-mono">{{ activeSkillLayer.path }}</code>
-              </div>
-              <div class="skills-info-card">
-                <span class="skills-info-label">调用方式</span>
-                <code class="font-mono">{{ activeSkillLayer.commandHint }}</code>
-              </div>
-            </div>
-
-            <div class="skills-note-box">
-              <p class="skills-note-title">职责说明</p>
-              <p class="skills-note-text">{{ activeSkillLayer.summary }}</p>
-              <p class="skills-note-text">{{ activeSkillLayer.note }}</p>
-            </div>
-
-            <el-alert
-              type="info"
-              :closable="false"
-              show-icon
-              title="提示：当前后端尚未提供跨目录技能列表 API，此页面如实展示平台技能目录发现规则与可见性边界；在会话输入框中输入 / 可实时补全当前项目可见的技能。"
-            />
-          </div>
-        </div>
-      </section>
+      <SkillsLibraryPanel />
     </div>
 
     <!-- ========== 兼容旧路由：内置能力 ========== -->

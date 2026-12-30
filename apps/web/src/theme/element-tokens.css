@@ -839,16 +839,18 @@ html .el-dialog.settings-modal-dialog > .el-dialog__body {
   flex-direction: column;
 }
 
-/* ------------------------------------------------- knowledge organizer drawer --- */
-/* Full-height slide-out AI organizer drawer: zero body padding so header,
+/* ---------------------------------- knowledge & skills AI assistant drawer --- */
+/* Full-height slide-out AI assistant drawer: zero body padding so header,
    scope bar, chat flow and composer sit flush with 1px hairline borders. */
-html .el-drawer.kb-organizer-drawer {
+html .el-drawer.kb-organizer-drawer,
+html .el-drawer.skill-assistant-drawer {
   background: var(--color-surface);
   border-left: 1px solid var(--color-border-strong);
   max-width: 100vw;
 }
 
-html .el-drawer.kb-organizer-drawer .el-drawer__body {
+html .el-drawer.kb-organizer-drawer .el-drawer__body,
+html .el-drawer.skill-assistant-drawer .el-drawer__body {
   padding: 0;
   height: 100%;
   min-height: 0;

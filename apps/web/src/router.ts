@@ -196,6 +196,7 @@ export function createAppRouter() {
               { path: 'tools', name: 'mcp-tools', component: McpSettingsView, props: { section: 'tools' } },
               { path: 'agent-sync', name: 'mcp-agent-sync', component: McpSettingsView, props: { section: 'agent-sync' } },
               { path: 'skills', name: 'mcp-skills', component: McpSettingsView, props: { section: 'skills' } },
+              { path: 'skills/:skillId', name: 'mcp-skill-detail', component: McpSettingsView, props: { section: 'skills' } },
               { path: 'builtin', name: 'mcp-builtin', component: McpSettingsView, props: { section: 'builtin' } },
               { path: 'external', name: 'mcp-external', component: McpSettingsView, props: { section: 'external' } },
             ],
