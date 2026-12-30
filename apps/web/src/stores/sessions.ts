@@ -882,7 +882,8 @@ export const useSessionsStore = defineStore('sessions', {
       turnId?: string,
     ) {
       const list = this.ensureMessages(sessionId)
-      const resolvedTurnId = turnId || this.latestTurnIds[sessionId]
+      // A user message starts a new turn; never fall back to the previous turn's ID.
+      const resolvedTurnId = role === 'user' ? turnId : (turnId || this.latestTurnIds[sessionId])
       const open = findOpenStreaming(list, 'message', role)
       if (open) {
         if (final) {

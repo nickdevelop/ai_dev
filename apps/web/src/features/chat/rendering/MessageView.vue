@@ -264,12 +264,13 @@ const turnChangesAfterBlockIdx = computed(() => {
     return max
   }
 
+  const isUserMessageBlock = (b: log.RenderBlock): boolean =>
+    b.kind === 'entry' && b.entry.kind === 'message' && b.entry.role === 'user'
+
   const sorted = [...changesList].sort((a, b) => (a.userEventSeq ?? 0) - (b.userEventSeq ?? 0))
   for (let ci = 0; ci < sorted.length; ci += 1) {
     const change = sorted[ci]
     const isLatestTurn = ci === sorted.length - 1
-    // Wait until the active turn fully finishes rendering in the UI before attaching its card.
-    if (props.running && isLatestTurn) continue
     let anchor = -1
     // 1. Prefer exact turnId match
     for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
@@ -279,15 +280,30 @@ const turnChangesAfterBlockIdx = computed(() => {
       }
     }
     // 2. Fallback: match by userEventSeq range [this.userEventSeq, next.userEventSeq)
+    //    without crossing into a subsequent turn's user message.
     if (anchor === -1 && typeof change.userEventSeq === 'number' && change.userEventSeq > 0) {
       const nextSeq = ci + 1 < sorted.length ? (sorted[ci + 1].userEventSeq ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER
-      for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
+      let limitIdx = blocks.length
+      for (let bi = 0; bi < blocks.length; bi += 1) {
+        const seq = blockMaxSeq(blocks[bi])
+        if (isUserMessageBlock(blocks[bi]) && seq > change.userEventSeq && blockTurnId(blocks[bi]) !== change.turnId) {
+          limitIdx = bi
+          break
+        }
+      }
+      for (let bi = limitIdx - 1; bi >= 0; bi -= 1) {
         const seq = blockMaxSeq(blocks[bi])
         if (seq >= change.userEventSeq && seq < nextSeq) {
           anchor = bi
           break
         }
       }
+    }
+    // Wait until the active turn fully finishes rendering before attaching its own card.
+    // Do NOT hide a completed previous turn just because a newer user turn is now running.
+    if (props.running && isLatestTurn) {
+      const hasLaterUserMessage = anchor >= 0 && blocks.slice(anchor + 1).some(isUserMessageBlock)
+      if (!hasLaterUserMessage) continue
     }
     if (anchor === -1) {
       anchor = blocks.length - 1

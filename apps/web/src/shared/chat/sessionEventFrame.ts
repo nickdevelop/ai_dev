@@ -86,6 +86,19 @@ export function consumeEventFrame(store: StreamStore, sessionId: string, data: s
     if (consumeHistoryGuard(store, sessionId, event.message.role, event.message.text)) return
     if (event.message.role === 'user' && store.echoPending[sessionId] === event.message.text) {
       // The echo of the turn the workbench sent itself: already shown.
+      // Stamp the server-assigned sequence and turnId onto the optimistic entry
+      // so live turn grouping matches the persisted transcript.
+      const list = store.messages[sessionId]
+      if (list) {
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const entry = list[i]
+          if (entry.kind === 'message' && entry.role === 'user' && entry.text === event.message.text) {
+            if (typeof event.sequence === 'number' && event.sequence > 0) entry.sequence = event.sequence
+            if (event.turnId && !entry.turnId) entry.turnId = event.turnId
+            break
+          }
+        }
+      }
       delete store.echoPending[sessionId]
       return
     }
