@@ -37,6 +37,7 @@ const props = withDefaults(
     showSearch?: boolean
     align?: 'left' | 'right'
     placement?: 'bottom' | 'top'
+    compact?: boolean
   }>(),
   {
     searchPlaceholder: '搜索…',
@@ -49,6 +50,7 @@ const props = withDefaults(
     disabled: false,
     align: 'left',
     placement: 'bottom',
+    compact: false,
   },
 )
 
@@ -242,6 +244,7 @@ defineExpose({ open, close, isOpen, filteredOptions })
       :class="{
         'is-align-right': align === 'right',
         'is-placement-top': placement === 'top',
+        'is-compact': compact,
       }"
       role="listbox"
       :aria-label="ariaLabel || placeholder"
@@ -472,6 +475,12 @@ defineExpose({ open, close, isOpen, filteredOptions })
 .context-popover.is-placement-top {
   top: auto;
   bottom: calc(100% + 6px);
+}
+
+.context-popover.is-compact {
+  width: max-content;
+  min-width: 160px;
+  max-width: min(22rem, calc(100vw - 2rem));
 }
 
 .context-popover-head {

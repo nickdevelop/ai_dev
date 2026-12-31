@@ -110,6 +110,13 @@ const mcpTagOptions = computed(() => {
   ]
 })
 
+const mcpTagPickerOptions = computed<ContextPickerOption<string>[]>(() =>
+  mcpTagOptions.value.map((tag) => ({
+    value: tag.code,
+    label: tag.name,
+  })),
+)
+
 function mcpTagDotStyle(code: string) {
   const item = mcpTagOptions.value.find((t) => t.code === code)
   if (code === 'global' && !item?.color) {
@@ -1350,36 +1357,33 @@ async function createSession() {
             <div
               v-if="sessionMode === 'agent' && mcpTagOptions.length > 0"
               class="mcp-tags-picker-wrap"
-              data-test="mcp-tags-picker"
             >
-              <el-select
+              <ContextLabelPicker
                 v-model="selectedMcpTag"
-                size="small"
+                :options="mcpTagPickerOptions"
                 placeholder="默认"
+                search-placeholder="搜索 MCP 标签…"
+                no-data-text="没有匹配的标签"
+                :show-search="mcpTagOptions.length > 6"
+                compact
+                align="right"
+                placement="top"
+                data-test="mcp-tags-picker"
                 aria-label="选择本次会话注入的 MCP 工具标签"
-                style="min-width: 112px; max-width: 180px"
               >
-                <template #prefix>
+                <template #icon="{ selected }">
                   <span
                     class="inline-block w-2 h-2 rounded-full"
-                    :style="mcpTagDotStyle(selectedMcpTag || 'global')"
+                    :style="mcpTagDotStyle(selected?.value || selectedMcpTag || 'global')"
                   />
                 </template>
-                <el-option
-                  v-for="tag in mcpTagOptions"
-                  :key="tag.code"
-                  :label="tag.name"
-                  :value="tag.code"
-                >
-                  <span class="inline-flex items-center gap-1.5">
-                    <span
-                      class="inline-block w-2 h-2 rounded-full"
-                      :style="mcpTagDotStyle(tag.code)"
-                    />
-                    <span>{{ tag.name }}</span>
-                  </span>
-                </el-option>
-              </el-select>
+                <template #option-icon="{ option }">
+                  <span
+                    class="inline-block w-2 h-2 rounded-full"
+                    :style="mcpTagDotStyle(option.value)"
+                  />
+                </template>
+              </ContextLabelPicker>
             </div>
 
             <ContextLabelPicker
@@ -1389,6 +1393,7 @@ async function createSession() {
               :placeholder="agents.backendsLoaded ? 'Agent' : '加载中…'"
               search-placeholder="搜索 Agent…"
               no-data-text="没有匹配的 Agent"
+              compact
               align="right"
               placement="top"
               data-test="agent-picker"

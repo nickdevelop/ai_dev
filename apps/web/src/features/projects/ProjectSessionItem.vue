@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Compact three-line session card used in both the project tree and recent sessions.
-// Rows 1-2: Agent logo + optional running indicator + up to 2-line session title (+ optional BOT badge).
-// Row 3: Model tag (project variant) or project name (recent variant) on the left; time and delete button on the right.
+// Compact two-line session card used in both the project tree and recent sessions.
+// Row 1: single-line session title (+ optional BOT badge).
+// Row 2: compact info bar with agent logo, optional running indicator, model/worktree/project tag, time and delete button.
 import { computed } from 'vue'
 import type { AgentSession } from '../../api/sessions'
 import { useSessionsStore } from '../../stores/sessions'
@@ -94,7 +94,7 @@ const modelLabel = computed(() => {
 
 <template>
   <div
-    class="session-open px-1 py-1.5 rounded-[3px] cursor-pointer transition-colors border group/item"
+    class="session-open px-1 py-1 rounded-[3px] cursor-pointer transition-colors border group/item"
     :class="[
       isSelected
         ? 'selected bg-platform-primary-soft border-platform-primary border-l-2 border-l-[var(--color-accent,#4a8ad6)] border-t-transparent border-r-transparent border-b-transparent font-medium text-platform-text'
@@ -107,17 +107,17 @@ const modelLabel = computed(() => {
     @keydown.enter.prevent="emit('select', session.id)"
     @keydown.space.prevent="emit('select', session.id)"
   >
-    <!-- Rows 1-2: 2-line Title + Optional BOT source badge -->
-    <div class="session-row-top flex items-start gap-1.5 mb-0.5 min-w-0">
+    <!-- Row 1: 1-line Title + Optional BOT source badge -->
+    <div class="session-row-top flex items-center gap-1.5 mb-0.5 min-w-0">
       <span
-        class="title line-clamp-2 break-words text-sm leading-snug font-medium text-platform-text flex-1 min-w-0"
+        class="title truncate text-sm leading-tight font-medium text-platform-text flex-1 min-w-0"
         :title="displayTitle"
       >
         {{ displayTitle }}
       </span>
       <span
         v-if="session.source === 'bot'"
-        class="entity-chip entity-chip--wechat shrink-0 mt-0.5"
+        class="entity-chip entity-chip--wechat shrink-0"
         title="由外部消息渠道触发并自动放行"
         data-test="session-bot-badge"
       >
@@ -125,15 +125,15 @@ const modelLabel = computed(() => {
       </span>
     </div>
 
-    <!-- Row 3: Agent/Running icons + Project name (recent) or worktree + Agent/Running icons + model tag (project) on the left; time and delete action on the right -->
-    <div class="session-row-bottom flex items-center justify-between gap-1 text-2xs text-platform-text-muted">
+    <!-- Row 2: Compact info bar — Agent/Running icons + Project name (recent) or worktree + Agent/Running icons + model tag (project) on the left; time and delete action on the right -->
+    <div class="session-row-bottom flex items-center justify-between gap-1 text-2xs leading-[14px] text-platform-text-muted">
       <div class="session-bottom-left flex items-center gap-1 min-w-0">
         <template v-if="props.variant === 'recent'">
-          <BackendIcon class="shrink-0" :backend="session.backend" :kind="session.kind" />
+          <BackendIcon class="shrink-0" :backend="session.backend" :kind="session.kind" size="sm" />
           <RunningIndicator v-if="isRunning" class="shrink-0" />
           <span
             v-if="props.projectName"
-            class="session-project text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            class="session-project inline-flex items-center text-2xs leading-[14px] px-1 py-0 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="props.projectName"
             data-test="session-project"
           >
@@ -143,7 +143,7 @@ const modelLabel = computed(() => {
         <template v-else>
           <span
             v-if="props.worktreeLabel"
-            class="session-worktree flex items-center gap-1 text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            class="session-worktree inline-flex items-center gap-1 text-2xs leading-[14px] px-1 py-0 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="`工作树：${props.worktreeLabel}`"
             data-test="session-worktree"
           >
@@ -155,11 +155,11 @@ const modelLabel = computed(() => {
             </svg>
             <span class="truncate">{{ props.worktreeLabel }}</span>
           </span>
-          <BackendIcon class="shrink-0" :backend="session.backend" :kind="session.kind" />
+          <BackendIcon class="shrink-0" :backend="session.backend" :kind="session.kind" size="sm" />
           <RunningIndicator v-if="isRunning" class="shrink-0" />
           <span
             v-if="modelLabel"
-            class="session-model text-2xs px-1.5 py-0.5 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
+            class="session-model inline-flex items-center text-2xs leading-[14px] px-1 py-0 rounded bg-platform-surface-muted text-platform-text-muted border border-platform-border/60 min-w-0 truncate"
             :title="modelBase || modelFull"
             data-test="session-model"
           >
@@ -169,14 +169,14 @@ const modelLabel = computed(() => {
       </div>
       <div class="session-bottom-right flex items-center gap-1 shrink-0 ml-auto">
         <span
-          class="session-time font-mono text-2xs shrink-0"
+          class="session-time font-mono text-2xs leading-[14px] shrink-0"
           :title="formatFullTime(session.updatedAt)"
         >
           {{ formatSessionTime(session.updatedAt) }}
         </span>
         <button
           type="button"
-          class="session-delete opacity-0 group-hover/item:opacity-100 hover:text-red-500 p-0.5 rounded transition-opacity"
+          class="session-delete opacity-0 group-hover/item:opacity-100 hover:text-red-500 p-0 w-4 h-4 inline-flex items-center justify-center rounded transition-opacity"
           title="删除会话"
           aria-label="删除会话"
           data-test="delete-session-btn"
