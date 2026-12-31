@@ -51,6 +51,8 @@ export interface AgentSession {
   roleId?: number
   mcpTags?: string[]
   usageSnapshot?: SessionUsageSnapshot
+  isTemporary?: boolean
+  tempFileCount?: number
   capabilities: Capabilities
   createdAt: string
   updatedAt: string
@@ -419,6 +421,11 @@ export function listRecentSessions(options?: {
   return get<RecentSessionListResponse>(`/sessions/recent${qs ? `?${qs}` : ''}`)
 }
 
+// POST /api/sessions (project-less temporary task; builtin backend only)
+export function createTempSession(body: CreateSessionBody): Promise<CreateSessionResult> {
+  return mutate<CreateSessionResult>('POST', '/sessions', body)
+}
+
 // POST /api/projects/{id}/sessions
 export function createProjectSession(
   projectId: number,
@@ -535,11 +542,18 @@ export function interruptProjectSession(
 }
 
 // DELETE /api/projects/{id}/sessions/{sessionId}. Removes the platform's index
-// entry only; the agent-native session is not touched.
-export function deleteProjectSession(projectId: number, sessionId: string): Promise<void> {
+// entry only; for temporary tasks, `deleteFiles` controls whether its managed
+// temp directory is removed as well (default true).
+export function deleteProjectSession(
+  projectId: number,
+  sessionId: string,
+  options?: { deleteFiles?: boolean },
+): Promise<void> {
+  const qs =
+    options?.deleteFiles !== undefined ? `?deleteFiles=${String(options.deleteFiles)}` : ''
   return mutate<void>(
     'DELETE',
-    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}`,
+    `/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}${qs}`,
   )
 }
 

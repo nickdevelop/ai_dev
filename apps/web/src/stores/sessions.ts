@@ -11,6 +11,7 @@ import { defineStore } from 'pinia'
 import {
   continueProjectSession,
   createProjectSession,
+  createTempSession,
   deleteProjectSession,
   executeSessionBash,
   getSessionHistory,
@@ -438,14 +439,17 @@ export const useSessionsStore = defineStore('sessions', {
     },
 
     async createSession(
-      projectId: number,
+      projectId: number | null,
       body: CreateSessionBody,
       options?: { userMessage?: string },
     ) {
       this.createError = ''
       this.createErrorCode = ''
       try {
-        const result = await createProjectSession(projectId, body)
+        const result =
+          projectId === null
+            ? await createTempSession(body)
+            : await createProjectSession(projectId, body)
         const created = result?.session ?? null
         // A create response without a session (an empty or truncated 2xx body
         // parses to null in the API client) must never enter the session index:
@@ -510,9 +514,13 @@ export const useSessionsStore = defineStore('sessions', {
     // deleteSession removes a session from the platform's index. It closes the
     // session's stream and drops its local state so nothing stale can render;
     // the agent-native transcript is untouched and may be rediscovered later.
-    async deleteSession(projectId: number, sessionId: string): Promise<boolean> {
+    async deleteSession(
+      projectId: number,
+      sessionId: string,
+      options?: { deleteFiles?: boolean },
+    ): Promise<boolean> {
       try {
-        await deleteProjectSession(projectId, sessionId)
+        await deleteProjectSession(projectId, sessionId, options)
       } catch (error) {
         if (error instanceof UnauthorizedError) return false
         this.error = describeApiError(error)

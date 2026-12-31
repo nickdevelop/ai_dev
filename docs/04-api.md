@@ -149,7 +149,8 @@
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| `GET` | `/api/sessions/recent` | 获取跨项目最近会话（支持 `limit`、`includeRunning`） |
+| `GET` | `/api/sessions/recent` | 获取跨项目最近会话（支持 `limit`、`includeRunning`；临时任务返回 `isTemporary: true` 与 `tempFileCount`） |
+| `POST` | `/api/sessions` | 创建无项目临时任务（仅允许 `backend: "builtin"`，否则返回 `400 temp_task_builtin_only`；自动在 `<dataDir>/temp-tasks/<sessionId>` 创建独立目录与隐藏系统项目，返回 `201 { session }`） |
 | `GET` | `/api/projects/:id/sessions` | 获取指定项目的会话列表（默认排除 `sessionKind = "employee_child"` 子会话） |
 | `POST` | `/api/projects/:id/sessions` | 创建新会话并可选发送首条消息（Body: `{ backend, model?, worktreeId?, permissionMode?, executionMode?, mcpTags?, message? }`） |
 | `POST` | `/api/projects/:id/sessions/prewarm` | 预热新建会话草稿环境 |
@@ -162,7 +163,7 @@
 | `POST` | `/api/projects/:id/sessions/:sessionId/messages` | 发送用户消息触发执行（对 `employee_child` 子会话返回 `403 child_session_read_only`） |
 | `POST` | `/api/projects/:id/sessions/:sessionId/stop` | 停止当前运行轮次 |
 | `POST` | `/api/projects/:id/sessions/:sessionId/interrupt` | 中断当前轮次并中止子进程/流 |
-| `DELETE` | `/api/projects/:id/sessions/:sessionId` | 删除会话及其事件记录 |
+| `DELETE` | `/api/projects/:id/sessions/:sessionId` | 删除会话及其事件记录；对临时任务支持查询参数 `?deleteFiles=true\|false`（默认 `true` 同时安全删除 `<dataDir>/temp-tasks/<sessionId>` 目录，传 `false` 仅删记录并保留磁盘文件） |
 | `GET` | `/api/projects/:id/sessions/:sessionId/commands` | 获取会话可用命令列表 |
 | `GET` | `/api/projects/:id/sessions/:sessionId/turns/activity` | 查询当前轮次活跃状态 |
 | `POST` | `/api/projects/:id/sessions/:sessionId/permission/:requestId/reply` | 响应权限审批请求 |

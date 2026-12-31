@@ -9,15 +9,18 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { eq } from "drizzle-orm";
 import { getAppConfig, projects, setAppConfig, worktrees, type AppDb } from "../../db/index.ts";
 import { resolveSafeProjectPath, resolveSafeReadablePath } from "../../infra/fs-guard.ts";
+
+export const TEMP_TASK_SYSTEM_KEY_PREFIX = "temp_task:";
 
 export interface ProjectDto {
   id: number;
@@ -109,6 +112,95 @@ export class ProjectService {
         path: r.path,
         isGit: existsSync(join(r.path, ".git")),
       }));
+  }
+
+  getTempTasksRoot(): string {
+    return resolve(this.appDb.dataDir, "temp-tasks");
+  }
+
+  private assertWithinTempTasksRoot(targetPath: string): string {
+    const tempRoot = this.getTempTasksRoot();
+    const resolvedTarget = resolve(targetPath);
+    if (resolvedTarget === tempRoot || !resolvedTarget.startsWith(`${tempRoot}${sep}`)) {
+      throw new Error("path_outside_temp_root");
+    }
+    if (existsSync(tempRoot) && existsSync(resolvedTarget)) {
+      const realRoot = realpathSync(tempRoot);
+      const realTarget = realpathSync(resolvedTarget);
+      if (realTarget === realRoot || !realTarget.startsWith(`${realRoot}${sep}`)) {
+        throw new Error("path_outside_temp_root");
+      }
+      return realTarget;
+    }
+    return resolvedTarget;
+  }
+
+  createTempTaskProject(sessionId: string, name = "临时任务"): ProjectDto {
+    const cleanId = sessionId.trim();
+    if (!cleanId || cleanId.includes("/") || cleanId.includes("\\") || cleanId.includes("..")) {
+      throw new Error("invalid_session_id");
+    }
+    const dir = join(this.getTempTasksRoot(), cleanId);
+    const systemKey = `${TEMP_TASK_SYSTEM_KEY_PREFIX}${cleanId}`;
+    return this.ensureSystemProject(systemKey, name, dir);
+  }
+
+  isTempTaskProject(projectId: number): boolean {
+    const row = this.appDb.db.select().from(projects).where(eq(projects.id, projectId)).get();
+    return Boolean(row?.isSystem && row.systemKey.startsWith(TEMP_TASK_SYSTEM_KEY_PREFIX));
+  }
+
+  countTempTaskFiles(projectId: number, maxCount = 500): number {
+    const row = this.appDb.db.select().from(projects).where(eq(projects.id, projectId)).get();
+    if (!row?.isSystem || !row.systemKey.startsWith(TEMP_TASK_SYSTEM_KEY_PREFIX)) {
+      return 0;
+    }
+    let dir: string;
+    try {
+      dir = this.assertWithinTempTasksRoot(row.path);
+    } catch {
+      return 0;
+    }
+    if (!existsSync(dir)) return 0;
+    let count = 0;
+    const walk = (current: string) => {
+      if (count >= maxCount) return;
+      let entries;
+      try {
+        entries = readdirSync(current, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (count >= maxCount) return;
+        if (entry.name === ".git") continue;
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else {
+          count++;
+        }
+      }
+    };
+    walk(dir);
+    return count;
+  }
+
+  deleteTempTaskProject(projectId: number, deleteFiles: boolean): { deleted: boolean; dirDeleted: boolean } {
+    const row = this.appDb.db.select().from(projects).where(eq(projects.id, projectId)).get();
+    if (!row || !row.isSystem || !row.systemKey.startsWith(TEMP_TASK_SYSTEM_KEY_PREFIX)) {
+      return { deleted: false, dirDeleted: false };
+    }
+    let dirDeleted = false;
+    if (deleteFiles && row.path) {
+      const safeDir = this.assertWithinTempTasksRoot(row.path);
+      if (existsSync(safeDir)) {
+        rmSync(safeDir, { recursive: true, force: true });
+        dirDeleted = true;
+      }
+    }
+    const res = this.appDb.db.delete(projects).where(eq(projects.id, projectId)).returning().all();
+    return { deleted: res.length > 0, dirDeleted };
   }
 
   ensureSystemProject(systemKey: string, name: string, dir: string): ProjectDto {

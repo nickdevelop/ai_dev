@@ -414,6 +414,11 @@ const projectFooterText = computed(() => {
 function onClearProject() {
   selectedProjectId.value = null
   selectedWorktreeId.value = 0
+  if (selectedBackend.value !== '' && selectedBackend.value !== 'builtin') {
+    selectedBackend.value = defaultSelectableBackend()
+    selectedModel.value = ''
+    modelOk.value = false
+  }
 }
 
 function onManageWorktrees() {
@@ -587,6 +592,11 @@ async function runPrewarmIfSupported() {
 }
 
 watch(selectedProjectId, (newId, oldId) => {
+  if (newId === null && selectedBackend.value !== '' && selectedBackend.value !== 'builtin') {
+    selectedBackend.value = defaultSelectableBackend()
+    selectedModel.value = ''
+    modelOk.value = false
+  }
   // 切换项目不得改动 Agent 选择与输入框全局内容；只同步项目选择、工作树与路由。
   if (newId !== oldId) {
     selectedWorktreeId.value = 0
@@ -827,12 +837,18 @@ const sortedBackends = computed(() =>
 )
 
 const agentOptions = computed<ContextPickerOption<string>[]>(() =>
-  sortedBackends.value.map((entry) => ({
-    value: entry.backend,
-    label: entry.label || entry.backend,
-    backend: entry.backend,
-    testId: `agent-option-${entry.backend}`,
-  })),
+  sortedBackends.value.map((entry) => {
+    const isExternalLocked =
+      selectedProjectId.value === null && entry.backend !== 'builtin'
+    return {
+      value: entry.backend,
+      label: entry.label || entry.backend,
+      sublabel: isExternalLocked ? '需先选择项目' : undefined,
+      disabled: isExternalLocked,
+      backend: entry.backend,
+      testId: `agent-option-${entry.backend}`,
+    }
+  }),
 )
 
 const selectedAgentModelValue = computed<string | null>(() =>
@@ -840,6 +856,10 @@ const selectedAgentModelValue = computed<string | null>(() =>
 )
 
 function onPickBackend(backend: string) {
+  if (selectedProjectId.value === null && backend !== 'builtin') {
+    toolNotice.value = '使用外部 Agent 需先选择项目'
+    return
+  }
   selectBackend(backend as BackendId)
 }
 
@@ -861,9 +881,12 @@ watch(selectableBackends, (list) => {
 })
 
 const canCreate = computed(() => {
-  if (selectedProjectId.value === null || creating.value) return false
+  if (creating.value) return false
   if (sessionMode.value === 'collab') {
-    return selectedGroupId.value !== null && hasContent.value
+    return selectedProjectId.value !== null && selectedGroupId.value !== null && hasContent.value
+  }
+  if (selectedProjectId.value === null && selectedBackend.value !== 'builtin') {
+    return false
   }
   return (
     selectedBackend.value !== '' &&
@@ -882,11 +905,14 @@ const createLabel = computed(() => {
 // 否则按钮只是按不下去，用户以为坏了。
 const createBlockReason = computed(() => {
   if (creating.value) return ''
-  if (selectedProjectId.value === null) return '请先选择关联的项目'
   if (sessionMode.value === 'collab') {
+    if (selectedProjectId.value === null) return '请先选择关联的项目'
     if (selectedGroupId.value === null) return '请先选择协同团队'
     if (!hasContent.value) return '请输入协同任务目标'
     return ''
+  }
+  if (selectedProjectId.value === null && selectedBackend.value !== 'builtin') {
+    return '未选择项目时仅支持使用内置 Agent'
   }
   if (selectedBackend.value === '' || !selectedEnabled.value) return '请先选择可用的 Agent'
   if (!firstMessageReady.value) return '请输入首条消息（或等模型列表就绪）'
@@ -945,12 +971,12 @@ function resetComposer() {
 
 async function createSession() {
   const targetProjectId = selectedProjectId.value
-  if (!targetProjectId) {
-    toolNotice.value = '请先选择关联的项目'
-    return
-  }
 
   if (sessionMode.value === 'collab') {
+    if (!targetProjectId) {
+      toolNotice.value = '请先选择关联的项目'
+      return
+    }
     if (!selectedGroupId.value) {
       toolNotice.value = '请先选择协同团队'
       return
@@ -1004,6 +1030,10 @@ async function createSession() {
     return
   }
 
+  if (targetProjectId === null && selectedBackend.value !== 'builtin') {
+    toolNotice.value = '未选择项目时仅支持使用内置 Agent'
+    return
+  }
   if (selectedBackend.value === '' || creating.value || !selectedEnabled.value) return
   if (!firstMessageReady.value) return
   creating.value = true
@@ -1016,11 +1046,11 @@ async function createSession() {
     finalMessage = messageText.value
   } else {
     textToSend =
-      rawText !== ''
+      rawText !== '' && targetProjectId !== null
         ? await resolveSessionMentions(targetProjectId, rawText, (targetId, options) =>
             getSessionHistory(targetProjectId, targetId, options),
           )
-        : ''
+        : rawText
     const textWithCards = buildCodeCommentsMessage(commentCards.value, textToSend)
     const sessionContexts =
       attachedSessions.value.length > 0 && selectedCapabilities.value?.sessionReference === true
@@ -1087,7 +1117,7 @@ async function createSession() {
     }
     draftsStore.clearNewSessionDraft(null)
     resetComposer()
-    emit('created', created.id, targetProjectId)
+    emit('created', created.id, created.projectId)
   }
 }
 </script>
@@ -1100,7 +1130,7 @@ async function createSession() {
       <div class="new-session-header flex items-center justify-between mb-4">
         <div>
           <h1>新建会话</h1>
-          <p class="subtitle">描述你要做的事，在下方选择项目、工作树与 Agent</p>
+          <p class="subtitle">描述你要做的事；不选项目将自动创建临时任务目录（仅支持内置 Agent）</p>
         </div>
         <div class="session-mode-switch-group">
           <div class="mode-switch" role="tablist" aria-label="会话模式">

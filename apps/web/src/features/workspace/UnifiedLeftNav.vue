@@ -184,7 +184,43 @@ function handleSelectRecent(projectId: number, sessionId: string) {
   emit('select-session', projectId, sessionId)
 }
 
-async function handleDeleteRecent(item: { projectId: number; id: string; title?: string }) {
+const tempDeleteTarget = ref<{
+  projectId: number
+  id: string
+  title?: string
+  tempFileCount?: number
+} | null>(null)
+const deleteTempFiles = ref(true)
+const deletingTemp = ref(false)
+
+async function confirmDeleteTempRecent() {
+  const target = tempDeleteTarget.value
+  if (!target || deletingTemp.value) return
+  deletingTemp.value = true
+  const success = await sessionsStore.deleteSession(target.projectId, target.id, {
+    deleteFiles: deleteTempFiles.value,
+  })
+  deletingTemp.value = false
+  if (!success) {
+    ElMessage.error(sessionsStore.error || '删除失败，请重试。')
+    return
+  }
+  tempDeleteTarget.value = null
+  emit('delete-session', target.projectId, target.id)
+}
+
+async function handleDeleteRecent(item: {
+  projectId: number
+  id: string
+  title?: string
+  isTemporary?: boolean
+  tempFileCount?: number
+}) {
+  if (item.isTemporary) {
+    deleteTempFiles.value = true
+    tempDeleteTarget.value = item
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确定删除会话「${item.title || item.id}」吗？仅从平台列表移除；Agent 原生会话仍保留，重新扫描可能再次出现。`,
@@ -588,6 +624,42 @@ async function handleLogoutClick() {
     >
       <span class="left-nav-resizer-line" />
     </div>
+    <el-dialog
+      v-if="tempDeleteTarget"
+      :model-value="Boolean(tempDeleteTarget)"
+      title="删除临时任务"
+      width="440px"
+      destroy-on-close
+      data-test="delete-temp-session-dialog"
+      @update:model-value="(val: boolean) => { if (!val) tempDeleteTarget = null }"
+      @close="tempDeleteTarget = null"
+    >
+      <div class="flex flex-col gap-3 py-1">
+        <p class="text-sm font-medium">
+          确定删除临时任务「{{ tempDeleteTarget.title || tempDeleteTarget.id }}」吗？
+        </p>
+        <el-checkbox v-model="deleteTempFiles" data-test="delete-temp-files-checkbox">
+          同时删除任务目录及文件<span v-if="tempDeleteTarget.tempFileCount && tempDeleteTarget.tempFileCount > 0">（共 {{ tempDeleteTarget.tempFileCount }} 个文件）</span>
+        </el-checkbox>
+        <p class="text-xs text-platform-text-muted">
+          取消勾选后将仅删除任务记录，保留磁盘中的文件。
+        </p>
+      </div>
+      <template #footer>
+        <div class="flex items-center justify-end gap-2">
+          <el-button @click="tempDeleteTarget = null">取消</el-button>
+          <el-button
+            type="danger"
+            :disabled="deletingTemp"
+            :loading="deletingTemp"
+            data-test="confirm-delete-temp"
+            @click="confirmDeleteTempRecent"
+          >
+            {{ deletingTemp ? '删除中…' : '删除' }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </aside>
 </template>
 

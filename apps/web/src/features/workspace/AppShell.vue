@@ -193,7 +193,11 @@ const rightDockStyle = computed(() => {
 })
 
 const missingProject = computed(
-  () => ready.value && projectId.value !== null && !projects.byId(projectId.value),
+  () =>
+    ready.value &&
+    projectId.value !== null &&
+    !sessionRoute.value &&
+    !projects.byId(projectId.value),
 )
 const routeViewKey = computed(() => {
   if (route.meta.chat === true) return 'chat-workbench'

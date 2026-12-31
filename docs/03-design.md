@@ -36,6 +36,15 @@
 ### 1.2 大对象存储（`BlobStore`）
 `apps/server/src/db/blobs.ts` 在 `<dataDir>/blobs/` 下按内容哈希/ID 持久化大文本或二进制负载，避免超大工具输出直接膨胀 SQLite 主表。
 
+### 1.3 无项目临时任务设计
+- **存储与隔离**：复用 `projects` 表既有 `isSystem` / `systemKey` 字段（不新增表结构迁移）。每个无项目任务对应一条隐藏系统项目记录：`isSystem = true`、`systemKey = "temp_task:<sessionId>"`、`name = "临时任务"`、`path = <dataDir>/temp-tasks/<sessionId>`。项目列表接口 `listProjects()` 默认过滤 `isSystem = true`，因此不会污染用户正式项目列表。
+- **后端约束**：`POST /api/sessions` 仅允许 `backend === "builtin"`（未传默认 `"builtin"`）；若传入其他外部 Agent 返回 `400 temp_task_builtin_only`。
+- **工具与安全边界**：文件树、Diff 与默认写入继续通过 `resolveSafeProjectPath` 锚定在 `<dataDir>/temp-tasks/<sessionId>`；内置 `pi-code` 的 `bash` 工具保持可用，以支持系统问题排查等场景。
+- **删除与防误删**：`DELETE /api/projects/:id/sessions/:sessionId?deleteFiles=true|false` 对临时任务额外处理：
+  - `deleteFiles !== "false"`（默认勾选）时，后端通过 `realpathSync` 严格校验目标目录位于 `<dataDir>/temp-tasks/` 子目录内（禁止删除根目录或正式项目目录），校验通过后递归删除磁盘目录并移除隐藏项目记录。
+  - `deleteFiles === "false"`（用户取消勾选）时，仅删除会话与隐藏项目数据库记录，保留 `<dataDir>/temp-tasks/<sessionId>` 目录及文件。
+  - 对普通项目会话，`deleteFiles` 参数不触发任何磁盘目录删除。
+
 ---
 
 ## 2. 认证、会话与密钥安全设计

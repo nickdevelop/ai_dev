@@ -2161,4 +2161,108 @@ rl.on("line", (line) => {
       mockMcp.stop(true);
     }
   });
+
+  test("project-less temporary task sessions: builtin-only, isolated dir, recent list, deleteFiles true/false", async () => {
+    // 1. Reject external backend when creating without a project
+    const rejectRes = await authedReq("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backend: "opencode", title: "Should fail" }),
+    });
+    expect(rejectRes.status).toBe(400);
+    const rejectBody = (await rejectRes.json()) as { code: string };
+    expect(rejectBody.code).toBe("temp_task_builtin_only");
+
+    // 2. Create first temporary task (keep files on delete)
+    const createKeepRes = await authedReq("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backend: "builtin", title: "Keep files temp task" }),
+    });
+    expect(createKeepRes.status).toBe(201);
+    const { session: keepSession } = (await createKeepRes.json()) as {
+      session: { id: string; projectId: number; isTemporary?: boolean; backend: string };
+    };
+    expect(keepSession.backend).toBe("builtin");
+    expect(keepSession.isTemporary).toBe(true);
+
+    const keepProj = runtime.projects.getProject(keepSession.projectId);
+    expect(keepProj).not.toBeNull();
+    expect(keepProj!.path.startsWith(join(runtime.projects.getTempTasksRoot(), keepSession.id))).toBe(true);
+    expect(existsSync(keepProj!.path)).toBe(true);
+
+    // Not exposed in normal project list
+    const projectsRes = await authedReq("/api/projects");
+    expect(projectsRes.status).toBe(200);
+    const projectsList = (await projectsRes.json()) as { projects: Array<{ id: number }> };
+    expect(projectsList.projects.some((p) => p.id === keepSession.projectId)).toBe(false);
+
+    // Write a file inside the temp task directory
+    writeFileSync(join(keepProj!.path, "report.md"), "# Temp Report\n", "utf-8");
+
+    // Appears in unified recent sessions with isTemporary & tempFileCount
+    const recentRes = await authedReq("/api/sessions/recent?limit=20");
+    expect(recentRes.status).toBe(200);
+    const recentJson = (await recentRes.json()) as {
+      sessions: Array<{
+        id: string;
+        projectName: string;
+        isTemporary?: boolean;
+        tempFileCount?: number;
+      }>;
+    };
+    const foundKeep = recentJson.sessions.find((s) => s.id === keepSession.id);
+    expect(foundKeep).toBeDefined();
+    expect(foundKeep!.isTemporary).toBe(true);
+    expect(foundKeep!.projectName).toBe("");
+    expect(foundKeep!.tempFileCount).toBe(1);
+
+    // Delete with deleteFiles=false keeps directory & file intact
+    const delKeepRes = await authedReq(
+      `/api/projects/${keepSession.projectId}/sessions/${keepSession.id}?deleteFiles=false`,
+      { method: "DELETE" },
+    );
+    expect(delKeepRes.status).toBe(204);
+    expect(runtime.projects.getProject(keepSession.projectId)).toBeNull();
+    expect(existsSync(join(keepProj!.path, "report.md"))).toBe(true);
+
+    // 3. Create second temporary task and delete with default deleteFiles=true
+    const createDelRes = await authedReq("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Delete files temp task" }),
+    });
+    expect(createDelRes.status).toBe(201);
+    const { session: delSession } = (await createDelRes.json()) as {
+      session: { id: string; projectId: number; isTemporary?: boolean };
+    };
+    expect(delSession.isTemporary).toBe(true);
+    const delProj = runtime.projects.getProject(delSession.projectId)!;
+    writeFileSync(join(delProj.path, "scratch.txt"), "cleanup me", "utf-8");
+
+    const delAllRes = await authedReq(
+      `/api/projects/${delSession.projectId}/sessions/${delSession.id}`,
+      { method: "DELETE" },
+    );
+    expect(delAllRes.status).toBe(204);
+    expect(runtime.projects.getProject(delSession.projectId)).toBeNull();
+    expect(existsSync(delProj.path)).toBe(false);
+
+    // 4. Deleting a regular project never removes its disk dir via deleteTempTaskProject
+    const normalDir = mkdtempSync(join(tmpdir(), "dp-normal-proj-"));
+    try {
+      const regRes = await authedReq("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: normalDir }),
+      });
+      expect(regRes.status).toBe(201);
+      const normalProj = (await regRes.json()) as { id: number };
+      const guardResult = runtime.projects.deleteTempTaskProject(normalProj.id, true);
+      expect(guardResult).toEqual({ deleted: false, dirDeleted: false });
+      expect(existsSync(normalDir)).toBe(true);
+    } finally {
+      rmSync(normalDir, { recursive: true, force: true });
+    }
+  });
 });

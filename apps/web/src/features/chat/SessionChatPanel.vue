@@ -181,6 +181,7 @@ const busy = ref(false)
 // The delete confirmation is a modal inside the pane: the session leaves the
 // platform index only after the user confirms.
 const confirmingDelete = ref(false)
+const deleteTempFiles = ref(true)
 const deleting = ref(false)
 const deleteError = ref('')
 // preparing covers the window in which the session is being re-attached and its
@@ -1108,7 +1109,11 @@ async function removeSession() {
   if (!session || deleting.value) return
   deleting.value = true
   deleteError.value = ''
-  const removed = await sessions.deleteSession(props.projectId, session.id)
+  const removed = await sessions.deleteSession(
+    props.projectId,
+    session.id,
+    session.isTemporary ? { deleteFiles: deleteTempFiles.value } : undefined,
+  )
   deleting.value = false
   if (!removed) {
     deleteError.value = sessions.error || '删除失败，请重试。'
@@ -1151,7 +1156,7 @@ async function removeSession() {
           :project-id="props.projectId"
           :session-id="props.sessionId"
           :session="activeSession"
-          @delete="confirmingDelete = true"
+          @delete="deleteTempFiles = true; confirmingDelete = true"
           @open-session="openChildSession"
         />
 
@@ -1159,7 +1164,7 @@ async function removeSession() {
           <div class="session-header-wrap">
             <SessionHeader
               :session="activeSession"
-              @delete="confirmingDelete = true"
+              @delete="deleteTempFiles = true; confirmingDelete = true"
             />
           </div>
 
@@ -1421,9 +1426,17 @@ async function removeSession() {
       >
         <div class="confirm-content flex flex-col gap-3 py-1">
           <p class="confirm-title text-sm font-medium text-platform-text">
-            确定删除会话「{{ activeSession.title || activeSession.id }}」吗？
+            确定删除{{ activeSession.isTemporary ? '临时任务' : '会话' }}「{{ activeSession.title || activeSession.id }}」吗？
           </p>
-          <p class="confirm-hint text-xs text-platform-text-muted">
+          <template v-if="activeSession.isTemporary">
+            <el-checkbox v-model="deleteTempFiles" data-test="delete-temp-files-checkbox">
+              同时删除任务目录及文件<span v-if="activeSession.tempFileCount && activeSession.tempFileCount > 0">（共 {{ activeSession.tempFileCount }} 个文件）</span>
+            </el-checkbox>
+            <p class="confirm-hint text-xs text-platform-text-muted">
+              取消勾选后将仅删除任务记录，保留磁盘中的文件。
+            </p>
+          </template>
+          <p v-else class="confirm-hint text-xs text-platform-text-muted">
             仅从平台列表移除；Agent 原生会话仍保留，重新扫描可能再次出现。
           </p>
           <p v-if="deleteError" class="confirm-error text-xs text-red-500" role="alert">{{ deleteError }}</p>

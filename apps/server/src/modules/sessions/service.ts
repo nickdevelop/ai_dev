@@ -25,7 +25,7 @@ import {
 } from "../agents/service.ts";
 import type { UnifiedEventBus } from "../events/bus.ts";
 import type { EmployeeMcpToolDto, McpCallContext, McpService } from "../mcp/service.ts";
-import type { ProjectService } from "../projects/service.ts";
+import { ProjectService, TEMP_TASK_SYSTEM_KEY_PREFIX } from "../projects/service.ts";
 import { isGitWorkspace, ShadowGitService } from "./shadow-git.ts";
 
 export interface TurnFileChangeDto {
@@ -228,6 +228,8 @@ export interface AgentSessionDto {
   roleId?: number;
   mcpTags?: string[];
   usageSnapshot?: SessionUsageSnapshot;
+  isTemporary?: boolean;
+  tempFileCount?: number;
   capabilities: Capabilities;
   createdAt: string;
   updatedAt: string;
@@ -541,8 +543,21 @@ export class CodingSessionService {
     this.acpCommandOverride = fn;
   }
 
-  private toDto(row: typeof sessions.$inferSelect): AgentSessionDto {
+  private toDto(
+    row: typeof sessions.$inferSelect,
+    opts?: { projRow?: typeof projects.$inferSelect; includeTempFileCount?: boolean },
+  ): AgentSessionDto {
     const running = this.activeTurns.has(row.id);
+    const projRow =
+      opts?.projRow ??
+      this.appDb.db.select().from(projects).where(eq(projects.id, row.projectId)).get();
+    const isTemporary = Boolean(
+      projRow?.isSystem && projRow.systemKey.startsWith(TEMP_TASK_SYSTEM_KEY_PREFIX),
+    );
+    const tempFileCount =
+      isTemporary && opts?.includeTempFileCount
+        ? this.projectSvc.countTempTaskFiles(row.projectId)
+        : undefined;
     return {
       id: row.id,
       projectId: row.projectId,
@@ -567,6 +582,8 @@ export class CodingSessionService {
       ...(parseUsageSnapshotJson(row.usageSnapshotJson)
         ? { usageSnapshot: parseUsageSnapshotJson(row.usageSnapshotJson) }
         : {}),
+      ...(isTemporary ? { isTemporary: true } : {}),
+      ...(tempFileCount !== undefined ? { tempFileCount } : {}),
       capabilities: getBackendCapabilities(row.backend),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -606,7 +623,7 @@ export class CodingSessionService {
 
   listRecentSessions(limit = 20, includeRunning = true) {
     const projRows = this.appDb.db.select().from(projects).all();
-    const projMap = new Map(projRows.map((p) => [p.id, p.name]));
+    const projById = new Map(projRows.map((p) => [p.id, p]));
 
     const rows = this.appDb.db
       .select()
@@ -615,11 +632,17 @@ export class CodingSessionService {
       .all()
       .filter((r) => r.sessionKind !== "employee_child");
 
-    let items = rows.map((r) => ({
-      ...this.toDto(r),
-      projectName: projMap.get(r.projectId) ?? `#${r.projectId}`,
-      pendingInteractions: this.interactions.countPending(r.id),
-    }));
+    let items = rows.map((r) => {
+      const projRow = projById.get(r.projectId);
+      const isTemporary = Boolean(
+        projRow?.isSystem && projRow.systemKey.startsWith(TEMP_TASK_SYSTEM_KEY_PREFIX),
+      );
+      return {
+        ...this.toDto(r, { projRow, includeTempFileCount: isTemporary }),
+        projectName: isTemporary ? "" : (projRow?.name ?? `#${r.projectId}`),
+        pendingInteractions: this.interactions.countPending(r.id),
+      };
+    });
 
     if (!includeRunning) {
       items = items.filter((i) => i.turn !== "running");
@@ -633,7 +656,7 @@ export class CodingSessionService {
       .from(sessions)
       .where(and(eq(sessions.id, sessionId), eq(sessions.projectId, projectId)))
       .get();
-    return row ? this.toDto(row) : null;
+    return row ? this.toDto(row, { includeTempFileCount: true }) : null;
   }
 
   listChildSessions(projectId: number, parentSessionId: string): {
@@ -772,6 +795,39 @@ export class CodingSessionService {
     };
   }
 
+  createTempSession(body: {
+    backend?: string;
+    title?: string;
+    message?: string;
+    rawMessage?: string;
+    images?: unknown[];
+    model?: string;
+    thinkingLevel?: string;
+    executionMode?: "build" | "plan";
+    mcpTags?: string[];
+  }): { session: AgentSessionDto; messageError?: string } {
+    const backend = (body.backend || "builtin").trim();
+    if (backend !== "builtin") {
+      throw new Error("temp_task_builtin_only");
+    }
+    const id = `sess_${randomUUID().slice(0, 12)}`;
+    const tempProject = this.projectSvc.createTempTaskProject(id, "临时任务");
+    try {
+      return this.createSession(
+        tempProject.id,
+        {
+          ...body,
+          backend: "builtin",
+          worktreeId: 0,
+        },
+        id,
+      );
+    } catch (err) {
+      this.projectSvc.deleteTempTaskProject(tempProject.id, true);
+      throw err;
+    }
+  }
+
   createSession(
     projectId: number,
     body: {
@@ -786,12 +842,13 @@ export class CodingSessionService {
       executionMode?: "build" | "plan";
       mcpTags?: string[];
     },
+    forcedSessionId?: string,
   ): { session: AgentSessionDto; messageError?: string } {
     const proj = this.projectSvc.getProject(projectId);
     if (!proj) throw new Error("not_found");
 
     const now = new Date().toISOString();
-    const id = `sess_${randomUUID().slice(0, 12)}`;
+    const id = forcedSessionId || `sess_${randomUUID().slice(0, 12)}`;
     const backend = body.backend || "builtin";
     const cfg = this.agentRegistry.getConfigRow(backend);
     const normalizedImages = normalizeImageAttachments(body.images);
@@ -2265,7 +2322,12 @@ export class CodingSessionService {
     };
   }
 
-  deleteSession(projectId: number, sessionId: string): boolean {
+  deleteSession(
+    projectId: number,
+    sessionId: string,
+    opts?: { deleteFiles?: boolean },
+  ): boolean {
+    const isTempProject = this.projectSvc.isTempTaskProject(projectId);
     const existing = this.appDb.db
       .select()
       .from(sessions)
@@ -2304,6 +2366,11 @@ export class CodingSessionService {
         void this.shadowGit.deleteTurnRefs(workspaceKey, ids);
       }
     }
+
+    if (isTempProject && res.length > 0) {
+      this.projectSvc.deleteTempTaskProject(projectId, opts?.deleteFiles !== false);
+    }
+
     return res.length > 0;
   }
 

@@ -15,6 +15,23 @@ export function createGlobalSessionsRoutes(svc: CodingSessionService): Hono {
     const includeRunning = c.req.query("includeRunning") !== "false";
     return c.json(svc.listRecentSessions(limit, includeRunning));
   });
+  app.post("/", async (c) => {
+    const body = (await c.req.json<any>().catch(() => ({}))) ?? {};
+    const backend = typeof body.backend === "string" && body.backend.trim() ? body.backend.trim() : "builtin";
+    if (backend !== "builtin") {
+      return apiError(c, 400, "temp_task_builtin_only", "未选择项目时仅支持使用内置 Agent");
+    }
+    try {
+      const result = svc.createTempSession({ ...body, backend });
+      return c.json(result, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "invalid_request";
+      if (msg === "temp_task_builtin_only") {
+        return apiError(c, 400, "temp_task_builtin_only", "未选择项目时仅支持使用内置 Agent");
+      }
+      return apiError(c, 400, msg);
+    }
+  });
   return app;
 }
 
@@ -191,7 +208,9 @@ export function createProjectSessionsRoutes(
   app.delete("/:id/sessions/:sessionId", (c) => {
     const projectId = parseId(c.req.param("id"));
     if (!projectId) return apiError(c, 400, "invalid_id");
-    svc.deleteSession(projectId, c.req.param("sessionId"));
+    const deleteFilesParam = c.req.query("deleteFiles");
+    const deleteFiles = deleteFilesParam === undefined ? true : deleteFilesParam !== "false";
+    svc.deleteSession(projectId, c.req.param("sessionId"), { deleteFiles });
     return c.body(null, 204);
   });
 

@@ -94,6 +94,7 @@ flowchart TB
 5. **基础设施与存储层（`src/db/`, `src/infra/`）**
    - `db/index.ts` + `db/schema.ts`：统一内置 `node:sqlite`（WAL 模式 + 外键开启，兼容 Bun 1.5+ 与 Electron Node 22+）+ Drizzle ORM。
    - `db/blobs.ts`：大内容 Blob 落盘存储（`<dataDir>/blobs/`）。
+   - `<dataDir>/temp-tasks/<sessionId>/`：无项目临时任务独立工作目录，由 `ProjectService` 以隐藏系统项目（`isSystem = true`、`systemKey = "temp_task:<sessionId>"`）托管，无缝复用工作区面板、文件树、Diff 与路径防穿越机制。
    - `infra/runtime.ts`：Bun 与 Node/Electron 双运行时兼容层（文件响应、PATH 查找、进程启动、HTTP/SSE 服务、密码哈希）。
    - `infra/crypto.ts`：`SecretCipher`（AES-256-GCM 加密，主密钥存储于 `<dataDir>/master.key` 或环境变量 `MASTER_KEY`）。
    - `infra/fs-guard.ts`：严格的项目路径规范化与目录穿越防护。
